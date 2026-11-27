@@ -6,7 +6,6 @@ developer's own working checkout. For a local-path project the registry
 clones from that path into its own cache directory.
 """
 from __future__ import annotations
-import base64
 import fcntl
 import logging
 import os
@@ -18,6 +17,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .forge import get_forge
 from .manifest import (DEFAULT_PLANNING_BRANCH, ManifestError, ProgramInitiative, ProjectSpec, load_initiatives,
                        load_manifest, nest, parse_manifest, repo_identity, validate)
 
@@ -49,7 +49,7 @@ def default_cache_dir() -> Path:
 
 
 def _token_env(base: dict) -> dict:
-    """Authenticate https://github.com remotes with $GIT_TOKEN, for every git call.
+    """Authenticate the configured forge's https remotes (GitHub by default, or Forgejo: see forge.py) with $GIT_TOKEN, for every git call.
 
     The token travels as an http extra header set through GIT_CONFIG_* (never in a
     remote URL, a file or a command line), so it stays out of `git remote -v`,
@@ -59,12 +59,13 @@ def _token_env(base: dict) -> dict:
     if not token:
         return {}
     n = int(base.get("GIT_CONFIG_COUNT", "0") or 0)
-    basic = base64.b64encode(f"x-access-token:{token}".encode()).decode()
-    return {
-        "GIT_CONFIG_COUNT": str(n + 1),
-        f"GIT_CONFIG_KEY_{n}": "http.https://github.com/.extraheader",
-        f"GIT_CONFIG_VALUE_{n}": f"Authorization: basic {basic}",
-    }
+    out: dict[str, str] = {}
+    for key, value in get_forge(base).git_config(token):
+        out[f"GIT_CONFIG_KEY_{n}"] = key
+        out[f"GIT_CONFIG_VALUE_{n}"] = value
+        n += 1
+    out["GIT_CONFIG_COUNT"] = str(n)
+    return out
 
 
 def run_git(cwd: Path | None, args: list[str], *, env: dict | None = None, check: bool = True,

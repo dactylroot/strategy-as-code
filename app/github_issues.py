@@ -6,12 +6,13 @@ from pathlib import Path
 import httpx
 
 from .config import settings
+from .forge import get_forge
 from .parsers import bugs as bugs_parser
 
 logger = logging.getLogger(__name__)
 
-_API_BASE = "https://api.github.com"
-_UPLOADS_BASE = "https://uploads.github.com"
+# The mirror targets whichever forge the deployment is configured for (GitHub by default, or Forgejo: see forge.py). The
+# module keeps its name for the hosts that import it; the Issues and the Release assets are the forge's own.
 
 # Tag of a dedicated, never-published GitHub Release used purely as binary
 # storage for mirrored bug screenshots. GitHub has no public API for
@@ -40,10 +41,16 @@ def _dedup_marker(bug_id: int) -> str:
 
 
 def _auth_headers() -> dict:
-    return {
-        "Authorization": f"Bearer {settings.git_token}",
-        "Accept": "application/vnd.github+json",
-    }
+    return get_forge().auth_headers(settings.git_token)
+
+
+def _api() -> str:
+    return get_forge().api_url
+
+
+def _kw() -> dict:
+    """Extra httpx arguments for this forge (empty unless its TLS trust was configured)."""
+    return get_forge().http_kwargs()
 
 
 def _scan_mirrored_issues() -> dict[int, dict]:
@@ -56,12 +63,13 @@ def _scan_mirrored_issues() -> dict[int, dict]:
     close_resolved_issues (to avoid re-closing an already-closed Issue)."""
     found: dict[int, dict] = {}
     page = 1
+    forge = get_forge()
     try:
         while True:
             resp = httpx.get(
-                f"{_API_BASE}/repos/{settings.github_repo}/issues",
-                params={"state": "all", "per_page": 100, "page": page},
-                headers=_auth_headers(), timeout=10.0,
+                f"{_api()}/repos/{settings.github_repo}/issues",
+                params=forge.issue_list_params(page),
+                headers=_auth_headers(), timeout=10.0, **_kw(),
             )
             resp.raise_for_status()
             items = resp.json()
@@ -71,7 +79,7 @@ def _scan_mirrored_issues() -> dict[int, dict]:
                 m = _DEDUP_MARKER_RE.search(item.get("body") or "")
                 if m:
                     found[int(m.group(1))] = {"number": str(item["number"]), "state": item["state"]}
-            if len(items) < 100:
+            if forge.short_page_is_last and len(items) < forge.list_page_size:
                 break
             page += 1
     except Exception:
@@ -148,9 +156,9 @@ def close_resolved_issues() -> None:
 def _close_issue(issue_number: str, bug_id: int) -> None:
     try:
         resp = httpx.patch(
-            f"{_API_BASE}/repos/{settings.github_repo}/issues/{issue_number}",
-            json={"state": "closed", "state_reason": "completed"},
-            headers=_auth_headers(), timeout=10.0,
+            f"{_api()}/repos/{settings.github_repo}/issues/{issue_number}",
+            json=get_forge().close_issue_json(),
+            headers=_auth_headers(), timeout=10.0, **_kw(),
         )
         resp.raise_for_status()
     except Exception:
@@ -167,14 +175,14 @@ def _asset_release_id() -> int | None:
     (as a draft, so it never shows up as a real release) on first use."""
     try:
         resp = httpx.get(
-            f"{_API_BASE}/repos/{settings.github_repo}/releases/tags/{_ASSET_RELEASE_TAG}",
-            headers=_auth_headers(), timeout=10.0,
+            f"{_api()}/repos/{settings.github_repo}/releases/tags/{_ASSET_RELEASE_TAG}",
+            headers=_auth_headers(), timeout=10.0, **_kw(),
         )
         if resp.status_code == 200:
             return resp.json()["id"]
 
         resp = httpx.post(
-            f"{_API_BASE}/repos/{settings.github_repo}/releases",
+            f"{_api()}/repos/{settings.github_repo}/releases",
             json={
                 "tag_name": _ASSET_RELEASE_TAG,
                 "name": "Bug screenshots (internal asset store)",
@@ -182,7 +190,7 @@ def _asset_release_id() -> int | None:
                 "draft": True,
                 "prerelease": True,
             },
-            headers=_auth_headers(), timeout=10.0,
+            headers=_auth_headers(), timeout=10.0, **_kw(),
         )
         resp.raise_for_status()
         return resp.json()["id"]
@@ -202,23 +210,17 @@ def _upload_screenshot_asset(bug_id: int, path: Path) -> str | None:
     asset_name = f"bug-{bug_id}{path.suffix.lower()}"
     try:
         existing = httpx.get(
-            f"{_API_BASE}/repos/{settings.github_repo}/releases/{release_id}/assets",
-            headers=_auth_headers(), timeout=10.0,
+            f"{_api()}/repos/{settings.github_repo}/releases/{release_id}/assets",
+            headers=_auth_headers(), timeout=10.0, **_kw(),
         )
         if existing.status_code == 200:
             for asset in existing.json():
                 if asset["name"] == asset_name:
                     return asset["browser_download_url"]
 
-        resp = httpx.post(
-            f"{_UPLOADS_BASE}/repos/{settings.github_repo}/releases/{release_id}/assets",
-            params={"name": asset_name},
-            content=path.read_bytes(),
-            headers={
-                **_auth_headers(),
-                "Content-Type": _SCREENSHOT_MIME.get(path.suffix.lower(), "application/octet-stream"),
-            },
-            timeout=30.0,
+        resp = get_forge().upload_asset(
+            settings.github_repo, release_id, settings.git_token, asset_name,
+            _SCREENSHOT_MIME.get(path.suffix.lower(), "application/octet-stream"), path.read_bytes(),
         )
         resp.raise_for_status()
         return resp.json()["browser_download_url"]
@@ -252,17 +254,14 @@ def _create_issue(bug) -> str | None:
     )
     body = "\n\n".join(body_parts)
 
-    payload = {
-        "title": bug.title,
-        "body": body,
-        "labels": [f"severity-{bug.severity.value.lower()}"],
-    }
     try:
+        payload = get_forge().create_issue_json(
+            settings.github_repo, settings.git_token, bug.title, body, [f"severity-{bug.severity.value.lower()}"])
         resp = httpx.post(
-            f"{_API_BASE}/repos/{settings.github_repo}/issues",
+            f"{_api()}/repos/{settings.github_repo}/issues",
             json=payload,
             headers=_auth_headers(),
-            timeout=10.0,
+            timeout=10.0, **_kw(),
         )
         resp.raise_for_status()
         return str(resp.json()["number"])

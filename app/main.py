@@ -17,6 +17,7 @@ from .routers import auth_router
 from .auth import is_authenticated, enabled as auth_enabled
 from . import git_sync
 from . import github_issues
+from .forge import get_forge
 from . import hub_identity
 from . import overview
 from . import poller
@@ -219,15 +220,15 @@ def _sync_failed(_request: Request, exc: RegistryError):
 
 @app.post(full("/hooks/refresh"), include_in_schema=False)
 async def refresh_hook(request: Request):
-    """GitHub push webhook: refresh the project named by the event now. Disabled
+    """Push webhook (GitHub, Forgejo or Gitea): refresh the project named by the event now. Disabled
     unless a webhook secret is configured; the signature is the only credential."""
     registry = scope.get_registry()
     if registry is None or not settings.webhook_secret:
         raise HTTPException(status_code=404)
     body = await request.body()
-    if not poller.valid_signature(settings.webhook_secret, body, request.headers.get("X-Hub-Signature-256")):
+    if not poller.signature_ok(settings.webhook_secret, body, request.headers):
         raise HTTPException(status_code=401, detail="bad signature")
-    if request.headers.get("X-GitHub-Event") == "ping":
+    if get_forge().is_ping(request.headers):
         return {"ok": True}
     try:
         payload = json.loads(body)

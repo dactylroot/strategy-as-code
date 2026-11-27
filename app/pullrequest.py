@@ -4,25 +4,24 @@ Branch mode pushes edits to a `planning` branch so nothing lands on the default 
 unreviewed. This is the other half: after a push, make sure a pull request exists for the
 branch and that its description lists what is waiting. A person still merges it; nothing here does.
 
-Only github.com repositories, and only when $GIT_TOKEN is set. Failure is never allowed to
-fail a write: the edit is already pushed, and the next push tries again.
+Only repositories on the configured forge (GitHub, or Forgejo: see forge.py), and only when $GIT_TOKEN is set.
+Failure is never allowed to fail a write: the edit is already pushed, and the next push tries again.
 """
 from __future__ import annotations
 import logging
 import os
-import re
 import threading
 from dataclasses import dataclass
 
 import httpx
 
+from .forge import GITHUB_API, get_forge
 from .registry import Project
 
 logger = logging.getLogger(__name__)
 
-API = "https://api.github.com"
+API = GITHUB_API                     # the default forge's API root; the configured forge's is `get_forge().api_url`
 MAX_LISTED = 30
-_REPO_RE = re.compile(r"github\.com[:/]([\w.-]+)/([\w.-]+?)(?:\.git)?/?$")
 
 
 @dataclass(frozen=True)
@@ -32,21 +31,21 @@ class PullRequest:
     created: bool
 
 
-def github_repo(url: str) -> tuple[str, str] | None:
-    m = _REPO_RE.search(url)
-    return (m.group(1), m.group(2)) if m else None
+def repo_ref(url: str) -> tuple[str, str] | None:
+    """(owner, name) when `url` is a repository on the configured forge, else None."""
+    return get_forge().repo_ref(url)
+
+
+github_repo = repo_ref               # the name earlier callers use
 
 
 def _http() -> httpx.Client:
-    token = os.environ.get("GIT_TOKEN", "")
-    return httpx.Client(base_url=API, timeout=10.0, headers={
-        "Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
-        "X-GitHub-Api-Version": "2022-11-28"})
+    return get_forge().client(os.environ.get("GIT_TOKEN", ""))
 
 
 def enabled(project: Project) -> bool:
     return (project.spec.mode == "branch" and bool(os.environ.get("GIT_TOKEN"))
-            and github_repo(project.spec.repo) is not None
+            and repo_ref(project.spec.repo) is not None
             and os.environ.get("PLANNING_PR", "true").strip().lower() not in ("0", "false", "no", "off"))
 
 
@@ -70,14 +69,13 @@ def describe(branch: str, base: str, commits: list[str]) -> tuple[str, str]:
 def ensure_pull_request(project: Project, base: str, commits: list[str], client: httpx.Client | None = None) -> PullRequest | None:
     """Open the pull request for `project`'s planning branch, or refresh the open one's title and description.
     Returns None when there is nothing to propose (no commits waiting, none open). Raises on an API failure."""
-    owner, repo = github_repo(project.spec.repo)
+    owner, repo = repo_ref(project.spec.repo)
     branch = project.target_branch
+    forge = get_forge()
     own = client is None
     client = client or _http()
     try:
-        r = client.get(f"/repos/{owner}/{repo}/pulls", params={"head": f"{owner}:{branch}", "base": base, "state": "open"})
-        r.raise_for_status()
-        existing = r.json()
+        existing = forge.open_pulls(client, owner, repo, branch, base)
         if not commits and not existing:
             return None
         title, body = describe(branch, base, commits)
@@ -86,7 +84,7 @@ def ensure_pull_request(project: Project, base: str, commits: list[str], client:
             if commits:
                 client.patch(f"/repos/{owner}/{repo}/pulls/{number}", json={"title": title, "body": body}).raise_for_status()
             return PullRequest(number, existing[0]["html_url"], False)
-        made = client.post(f"/repos/{owner}/{repo}/pulls", json={"title": title, "head": branch, "base": base, "body": body})
+        made = client.post(f"/repos/{owner}/{repo}/pulls", json=forge.create_pull_json(branch, base, title, body))
         made.raise_for_status()
         data = made.json()
         return PullRequest(data["number"], data["html_url"], True)

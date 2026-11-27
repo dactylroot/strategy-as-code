@@ -161,7 +161,14 @@ Supports `linux/amd64` and `linux/arm64`.
 | `APP_TITLE` | Derived from `PRODUCT.MD` | UI page title |
 | `PORT` | `8000` | Port to bind |
 | `GIT_REPO_URL` | | Git repo to clone on first run |
-| `GIT_TOKEN` | | HTTPS token for push/sync |
+| `GIT_TOKEN` | | HTTPS token for push/sync, and the forge API token for pull requests and the bug-to-issue mirror |
+| `GIT_USERNAME` | `x-access-token` | User name sent with `GIT_TOKEN` over HTTPS. GitHub's default works for a GitHub token; give a Forgejo account name for Forgejo |
+| `FORGE_KIND` | `github` | The git forge the planning repositories live on: `github` or `forgejo` (Gitea API). One forge per deployment - see [Forges](#forges) |
+| `FORGE_URL` | `https://github.com` | The forge's web address. Required for `forgejo`, e.g. `https://forge.example.com` |
+| `FORGE_API_URL` | GitHub: `https://api.github.com`; Forgejo: `<FORGE_URL>/api/v1` | The REST API root, when it is not the default |
+| `FORGE_UPLOADS_URL` | `https://uploads.github.com` | GitHub's release-asset upload host (unused by Forgejo) |
+| `FORGE_HOSTS` | (empty) | Extra host names or ssh aliases that mean the forge in a repository URL, comma separated (git also gets the credential for each as `https://<host>`) |
+| `FORGE_TLS_VERIFY` | `true` | `true`, `false`, or the path of a CA bundle - for the API calls and for git itself. A forge with a private CA needs the bundle |
 | `GIT_USER_NAME` | | Git commit author name |
 | `GIT_USER_EMAIL` | | Git commit author email |
 | `AUTH_CONFIG` | `~/.config/strategy-as-code/auth.yml` | Path to local-login config (`enabled`, `username`, `password`, `secret_key`) |
@@ -176,11 +183,31 @@ Supports `linux/amd64` and `linux/arm64`.
 | `PROGRAM_POLL_SECONDS` | `45` | Background refresh of every member project's clone; `0` turns it off |
 | `PROGRAM_NESTED_DEPTH` | `3` | A manifest row with `Kind` = `program` is a nested program: its own `PROGRAM.MD` (in its `Planning Dir`) is read and its projects are listed as `<row key>.<project key>`, with their `Depends On` prefixed the same way. This is how many levels to follow; `0` turns nesting off. A program that would contain itself (same repository and folder further up) is always refused. Re-read on every poll |
 | `PROGRAM_SWEEP_SECONDS` | `86400` | How often every project's inbox is swept: items untriaged for 60 days move to `.planning/inbox/archive/`, one commit per project that had any; `0` turns it off |
-| `PLANNING_PR` | `true` | After a push to a branch-mode project's planning branch, open (or refresh the description of) one pull request to the default branch. Needs `GIT_TOKEN` and a github.com repository; `false` turns it off. `strategy pr -p <key>` does the same on demand |
-| `WEBHOOK_SECRET` | (empty) | Enables `POST <base>/hooks/refresh` for signed GitHub push events |
+| `PLANNING_PR` | `true` | After a push to a branch-mode project's planning branch, open (or refresh the description of) one pull request to the default branch. Needs `GIT_TOKEN` and a repository on the configured forge; `false` turns it off. `strategy pr -p <key>` does the same on demand |
+| `WEBHOOK_SECRET` | (empty) | Enables `POST <base>/hooks/refresh` for signed push events (GitHub's `X-Hub-Signature-256`; Forgejo's `X-Forgejo-Signature` or `X-Gitea-Signature`) |
 | `HOST_LOGIN_URL` | (empty) | Host's login page, used as the redirect target in embedded mode |
 | `HOST_HOME_URL` | (empty) | Host's home page; the Program overview title links to it, and the no-access page when no project applies |
 | `EMBED_CHROME` | `false` | When `true`, hides this app's own sidebar/nav - use when the host page already provides navigation, e.g. inside an iframe |
+
+### Forges
+
+Everything beyond plain git that touches the repository host goes through `app/forge.py`, so the same service runs on GitHub or on Forgejo:
+the `strategy pr` command and the pull request opened after a planning push, the bug-to-issue mirror (issues, severity labels, closing, screenshot
+assets), the credential git itself presents, and the push webhook's signature. GitHub is the default and needs no setting. For Forgejo:
+
+```
+FORGE_KIND=forgejo
+FORGE_URL=https://forge.example.com
+GIT_TOKEN=<an access token with repository read/write and issue write>
+GIT_USERNAME=<the token's Forgejo account>
+FORGE_TLS_VERIFY=/etc/ssl/forge-ca.pem     # only for a private CA
+```
+
+Where the two differ, the code follows the forge: Forgejo takes label ids rather than names (the severity labels are created on first use), has no
+head or base filter on its pull request list (the open ones are paged and matched by branch), caps a page below what is asked (so only an empty page
+ends a listing), uploads assets as a multipart form to the API host, and has no close reason. The `GH Issue` column in `BUGS.MD` keeps its name
+whichever forge holds the issue. A deployment serves one forge: every project in its manifest must live on it, listed by its https URL (the service
+authenticates with `GIT_TOKEN` over https; a bare ssh alias such as `forge:owner/repo.git` would be read as a local path).
 
 ### Roles in hub mode
 

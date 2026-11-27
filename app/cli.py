@@ -42,6 +42,7 @@ from . import inbox as _inbox
 from . import manifest as _manifest
 from . import overview, program_drafts, scope
 from . import pullrequest
+from .forge import get_forge
 from .manifest import MAX_DEPTH, ManifestError, walk
 from .models import BugCreate, BugSeverity, BugStatus, BugUpdate, FeatureStatus, NewFeature
 from .parsers import about as about_parser
@@ -457,9 +458,10 @@ def _run_pr(reg: Registry, key: str) -> str:
     if project.spec.mode != "branch":
         raise CliError(f"{key} is in {project.spec.mode} mode; only branch-mode projects have a planning branch to propose")
     if not os.environ.get("GIT_TOKEN"):
-        raise CliError("set GIT_TOKEN (a token that can open pull requests) to talk to GitHub")
-    if pullrequest.github_repo(project.spec.repo) is None:
-        raise CliError(f"{key}: {project.spec.repo} is not a github.com repository")
+        raise CliError("set GIT_TOKEN (a token that can open pull requests) to talk to the forge")
+    forge = get_forge()
+    if pullrequest.repo_ref(project.spec.repo) is None:
+        raise CliError(f"{key}: {project.spec.repo} is not a {forge.host} repository")
     with project.locked():
         base = project.default_branch()
         commits = pullrequest.waiting(project, base)

@@ -1,7 +1,7 @@
 """Keep member-project clones fresh without waiting for a page request.
 
 `poll_loop` refreshes every project each interval; `handle_push_event` lets a
-GitHub push webhook trigger an immediate refresh of the project it names. Both
+push webhook (GitHub, Forgejo or Gitea) trigger an immediate refresh of the project it names. Both
 call `Registry.refresh`, which fetches and hard-resets to the remote tip, so
 running them twice, or concurrently with a request, is harmless.
 """
@@ -14,6 +14,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 
 from . import inbox
+from .forge import get_forge
 from .registry import Registry
 from .writer import edit
 
@@ -83,8 +84,13 @@ def valid_signature(secret: str, body: bytes, header: str | None) -> bool:
     return hmac.compare_digest(expected, header[len("sha256="):])
 
 
+def signature_ok(secret: str, body: bytes, headers) -> bool:
+    """The delivery's signature against the configured forge's own header (GitHub's, or Forgejo's and Gitea's)."""
+    return get_forge().signature_ok(secret, body, headers)
+
+
 def _norm(repo: str) -> str:
-    """owner/name for a GitHub URL or path-like repo, else the string itself."""
+    """owner/name for a forge URL or path-like repo, else the string itself."""
     m = re.search(r"[:/]([\w.-]+/[\w.-]+?)(?:\.git)?/?$", repo)
     return (m.group(1) if m else repo).lower()
 
