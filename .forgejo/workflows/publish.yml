@@ -9,6 +9,7 @@ on:
 
 jobs:
   publish:
+    needs: live   # a failing live test stops the image from being published
     runs-on: ci
     timeout-minutes: 30
     steps:
@@ -31,7 +32,7 @@ jobs:
           docker push -q "$name:${{ github.sha }}"
           echo "pushed $name:${{ github.sha }}"
 
-  # Runs in parallel with `publish`: the Forgejo code paths against the real Forgejo, in the scratch repository cory/strategy-live-scratch
+  # Runs first; `publish` waits for it: the Forgejo code paths against the real Forgejo, in the scratch repository cory/strategy-live-scratch
   # (tests/test_forgejo_live.py). Needs the repository secret LIVE_TOKEN: the strategy-bot token, which has write access to that repository.
   live:
     runs-on: ci
