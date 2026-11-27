@@ -1,6 +1,6 @@
 # Builds the service image on the forge's CI VM and pushes it to the forge's own container registry, tagged with the full commit sha
 # (what the hub's deploy/strategy.version pins; `latest` is never used by the deploy). Needs the repository secret PKG_TOKEN: a token with
-# the package write scope. Hosts need /etc/docker/certs.d/<forge host>/ca.crt to pull.
+# the package write scope, issued to the repository owner: the registry only accepts pushes into the owner's own namespace (the strategy-bot account can pull, not push). Hosts need /etc/docker/certs.d/<forge host>/ca.crt to pull.
 name: Publish
 
 on:
