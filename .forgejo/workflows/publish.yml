@@ -1,0 +1,32 @@
+# Builds the service image on the forge's CI VM and pushes it to the forge's own container registry, tagged with the full commit sha
+# (what the hub's deploy/strategy.version pins; `latest` is never used by the deploy). Needs the repository secret PKG_TOKEN: a token with
+# the package write scope. Hosts need /etc/docker/certs.d/<forge host>/ca.crt to pull.
+name: Publish
+
+on:
+  push:
+    branches: [main, forge-support]
+
+jobs:
+  publish:
+    runs-on: ci
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        run: |
+          git init -q .
+          git -c http.extraHeader="Authorization: token ${{ github.token }}" fetch -q --depth 1 "${{ github.server_url }}/${{ github.repository }}.git" "${{ github.sha }}"
+          git checkout -q FETCH_HEAD
+      - name: Build and push
+        env:
+          REGISTRY_TOKEN: ${{ secrets.PKG_TOKEN }}
+        run: |
+          set -euo pipefail
+          export DOCKER_CONFIG="$RUNNER_TEMP/docker"; mkdir -p "$DOCKER_CONFIG"
+          REG="${{ github.server_url }}"; REG="${REG#https://}"
+          trap 'docker logout "$REG" >/dev/null 2>&1 || true; rm -rf "$DOCKER_CONFIG"' EXIT
+          printf '%s' "$REGISTRY_TOKEN" | docker login "$REG" -u "${{ github.repository_owner }}" --password-stdin
+          name="$REG/${{ github.repository }}"
+          docker build -q -t "$name:${{ github.sha }}" --label "org.opencontainers.image.revision=${{ github.sha }}" .
+          docker push -q "$name:${{ github.sha }}"
+          echo "pushed $name:${{ github.sha }}"
