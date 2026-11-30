@@ -42,6 +42,22 @@ def _ensure_exists(path: Path) -> None:
 _MAX_ROW_RECOVERY_LINES = 50
 
 
+# A line that opens a new bug row ("| 17 |") or a new heading. A buffered row whose closing "|" is missing
+# ends here instead of swallowing the line: continuation lines of a split cell are note text, which never
+# starts like either.
+_NEW_BLOCK_LINE = re.compile(r"^(?:\|\s*\d+\s*\||#{1,6}\s)")
+
+
+def _heal_unterminated(buf: list[str]) -> tuple[str, int]:
+    """Close a buffered row that never got its closing "|": the row text with " |" appended, and how many
+    trailing blank lines it had absorbed (they belong after the row, not in its last cell)."""
+    blanks = 0
+    while buf and buf[-1] == "":
+        buf.pop()
+        blanks += 1
+    return "<br>".join(buf) + " |", blanks
+
+
 def _parse_table_rows(block: str) -> list[list[str]]:
     """Split a table section into rows. Normally one row is one physical line,
     but a note saved before newlines were escaped (see _encode_notes) can
@@ -51,31 +67,40 @@ def _parse_table_rows(block: str) -> list[list[str]]:
     row, rejoining the buffered lines with "<br>" so the recovered cell reads
     the same as a properly-escaped one. This makes already-corrupted rows
     reappear (and self-heal on their next save) instead of being silently
-    dropped."""
+    dropped. A buffered row ends early, without being joined to anything, at
+    a line that opens the next row or a heading (its own closing "|" was
+    simply lost)."""
     rows = []
     buf: list[str] | None = None
-    for raw_line in block.splitlines():
-        line = raw_line.strip()
-        if buf is None:
-            if not line.startswith("|"):
-                continue
-            if line.endswith("|"):
-                row_text = line
-            else:
-                buf = [line]
-                continue
-        else:
-            buf.append(line)
-            if not line.endswith("|") and len(buf) < _MAX_ROW_RECOVERY_LINES:
-                continue
-            row_text = "<br>".join(buf)
-            buf = None
+
+    def add(row_text: str) -> None:
         cells = [c.strip() for c in row_text.split("|")[1:-1]]
         if not cells or not cells[0] or set(cells[0]) <= {"-", " "}:
-            continue
+            return
         if cells[0].lower() in ("id",):
-            continue
+            return
         rows.append(cells)
+
+    for raw_line in block.splitlines():
+        line = raw_line.strip()
+        if buf is not None:
+            if _NEW_BLOCK_LINE.match(line):
+                add(_heal_unterminated(buf)[0])
+                buf = None
+            else:
+                buf.append(line)
+                if line.endswith("|") or len(buf) >= _MAX_ROW_RECOVERY_LINES:
+                    add("<br>".join(buf))
+                    buf = None
+                continue
+        if not line.startswith("|"):
+            continue
+        if line.endswith("|"):
+            add(line)
+        else:
+            buf = [line]
+    if buf is not None:
+        add(_heal_unterminated(buf)[0])
     return rows
 
 
@@ -243,21 +268,29 @@ def _normalize_corrupted_rows(text: str) -> str:
     unescaped line break saved before notes were escaped (see _encode_notes),
     so the single-line regexes below (title/status/notes updates) can find
     and replace it. Applied at the start of every write so touching the file
-    for any reason self-heals rows corrupted by older versions of this code."""
+    for any reason self-heals rows corrupted by older versions of this code.
+    A row that is only missing its closing "|" is closed, not joined to the
+    row or heading after it."""
     out_lines = []
     buf: list[str] | None = None
     for raw_line in text.split("\n"):
         line = raw_line.strip()
-        if buf is None:
-            if not line.startswith("|") or line.endswith("|"):
-                out_lines.append(raw_line)
+        if buf is not None:
+            if _NEW_BLOCK_LINE.match(line):
+                row, blanks = _heal_unterminated(buf)
+                out_lines.append(row)
+                out_lines.extend([""] * blanks)
+                buf = None
             else:
-                buf = [line]
-            continue
-        buf.append(line)
-        if line.endswith("|") or len(buf) >= _MAX_ROW_RECOVERY_LINES:
-            out_lines.append("<br>".join(buf))
-            buf = None
+                buf.append(line)
+                if line.endswith("|") or len(buf) >= _MAX_ROW_RECOVERY_LINES:
+                    out_lines.append("<br>".join(buf))
+                    buf = None
+                continue
+        if not line.startswith("|") or line.endswith("|"):
+            out_lines.append(raw_line)
+        else:
+            buf = [line]
     if buf is not None:
         out_lines.extend(buf)
     return "\n".join(out_lines)
