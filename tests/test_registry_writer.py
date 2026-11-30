@@ -208,6 +208,18 @@ def test_registry_refuses_a_cache_pointing_at_a_different_repo(tmp_path, origin)
         moved.ensure_clone("demo")
 
 
+def test_registry_accepts_a_cache_whose_url_a_global_rewrite_maps(tmp_path, origin, monkeypatch):
+    # A machine that reaches the forge through an ssh alias sets url.<alias>.insteadOf; the cache clone
+    # keeps the manifest's URL in its config, and `git remote get-url` would report the rewritten one.
+    manifest_url = "https://forge.example/cory/demo.git"
+    cfg = tmp_path / "gitconfig"
+    cfg.write_text(f'[url "{origin}"]\n\tinsteadOf = {manifest_url}\n')
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(cfg))
+    reg = Registry([ProjectSpec(key="demo", repo=manifest_url)], tmp_path / "cache")
+    reg.ensure_clone("demo")                      # first call clones through the rewrite
+    assert reg.ensure_clone("demo").path.exists()  # second call checks the existing clone
+
+
 def test_refresh_isolates_failures_per_project(tmp_path, origin):
     reg = Registry([ProjectSpec(key="good", repo=str(origin)),
                     ProjectSpec(key="bad", repo=str(tmp_path / "missing.git"))], tmp_path / "cache")

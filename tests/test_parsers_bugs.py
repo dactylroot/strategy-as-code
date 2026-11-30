@@ -213,6 +213,59 @@ AM Tested: still broken. |  |  |  |  |  |
         assert "First part of the note" in healed.notes
 
 
+UNTERMINATED_BUGS = """\
+# Bugs
+
+## Active
+
+| ID | Title | Severity | Status | Notes | WBS | Fix Version | Owner | UAT Confirmed | GH Issue |
+|----|-------|----------|--------|-------|-----|-------------|-------|----------------|----------|
+| 16 | Vendor mis-mapped | Medium | Open | Lost its closing pipe
+| 17 | Unrelated later bug | Low | Open | Next row, must stay its own row | 1.2.3 |  |  |  |  |
+| 18 | Last active bug | High | Investigating | Also unterminated, last in the table
+
+## Closed
+
+| ID | Title | Notes | Resolved In | GH Issue |
+|----|-------|-------|--------------|----------|
+| 3 | Old bug | Done | 0.2.0 |  |
+"""
+
+
+class TestUnterminatedRows:
+    """A bug row missing only its closing "|" is closed, never joined to the line after it."""
+
+    def test_parse_keeps_each_row_separate(self):
+        doc = parser._parse_text(UNTERMINATED_BUGS)
+        assert [b.id for b in doc.active] == [16, 17, 18]
+        by_id = {b.id: b for b in doc.active}
+        assert by_id[16].notes == "Lost its closing pipe"
+        assert by_id[17].notes == "Next row, must stay its own row" and by_id[17].wbs_ref == "1.2.3"
+        assert by_id[18].notes == "Also unterminated, last in the table"
+        assert [c.id for c in doc.closed] == [3]
+
+    def test_a_write_on_one_bug_leaves_its_neighbours_alone(self):
+        result, bug = parser.transform_update_bug(UNTERMINATED_BUGS, 16, BugUpdate(owner="Alex"))
+        doc = parser._parse_text(result)
+        by_id = {b.id: b for b in doc.active}
+        assert by_id[16].owner == "Alex" and by_id[16].notes == "Lost its closing pipe"
+        assert by_id[17].notes == "Next row, must stay its own row" and by_id[17].owner is None
+        assert "<br>" not in result
+
+    def test_the_last_active_row_does_not_eat_the_closed_section(self):
+        result, _ = parser.transform_update_bug(UNTERMINATED_BUGS, 18, BugUpdate(owner="Alex"))
+        assert "\n\n## Closed\n" in result
+        doc = parser._parse_text(result)
+        assert next(b for b in doc.active if b.id == 18).owner == "Alex"
+        assert [c.id for c in doc.closed] == [3]
+
+    def test_a_split_cell_whose_continuation_ends_with_a_pipe_still_joins(self):
+        result = parser._normalize_corrupted_rows(
+            "| 16 | T | Medium | Open | First part.\n\nAM Tested: more. |  |  |  |  |  |\n| 17 | U | Low | Open | Fine |")
+        assert result.splitlines()[0].endswith("AM Tested: more. |  |  |  |  |  |")
+        assert result.splitlines()[1] == "| 17 | U | Low | Open | Fine |"
+
+
 class TestColumnCountMatchesHeader:
     """2026-09: transform_update_bug always wrote a 12-column row regardless
     of how many columns the file's own Active header declared. Renewals'

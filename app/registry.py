@@ -367,7 +367,9 @@ class Registry:
         key = project.key
         with project.locked():
             if (project.path / ".git").exists():
-                current = project.git("remote", "get-url", "origin", check=False)
+                # The configured URL, not `remote get-url`: that one applies url.<base>.insteadOf,
+                # so a machine that reaches the forge through an ssh alias never matches the manifest.
+                current = project.git("config", "--get", "remote.origin.url", check=False)
                 if current != project.spec.repo:
                     raise RegistryError(
                         f"{key}: cache clone points at {current!r}, manifest says {project.spec.repo!r}")
