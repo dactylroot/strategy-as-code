@@ -252,6 +252,128 @@ class TestCorruptedRowRecovery:
         assert "\n\nAM Tested" not in result  # rejoined onto a single physical line
 
 
+UNTERMINATED_PRODUCT = """\
+# Unterminated Product
+
+## Features
+
+### 1. Core
+
+#### 1.1 Auth
+
+| WBS | Feature | Status | Value | Effort | Notes |
+| --- | ------- | ------ | ----- | ------ | ----- |
+| 1.1.1 | Login | Live | 8 | 3 | Note that lost its closing pipe
+| 1.1.2 | Logout | Idea | 5 | 4 | Next row, must stay its own row |
+| 1.1.3 | Reset | Idea | 2 | 2 | Also unterminated, last in the table
+
+#### 1.2 Dashboard
+
+| WBS | Feature | Status | Value | Effort | Notes |
+| --- | ------- | ------ | ----- | ------ | ----- |
+| 1.2.1 | Chart | Idea | | | Fine |
+"""
+
+
+class TestUnterminatedRows:
+    """A row missing only its closing "|" is closed, never joined to the line after it (that produced the
+    fused 1.1.4/1.1.5 and 1.2.2/1.2.3 rows in Solution Insights' PRODUCT.MD)."""
+
+    def test_parse_keeps_each_row_separate(self):
+        feats = {f.wbs: f for f in parser._parse_text(UNTERMINATED_PRODUCT).all_features}
+        assert sorted(feats) == ["1.1.1", "1.1.2", "1.1.3", "1.2.1"]
+        assert feats["1.1.1"].notes == "Note that lost its closing pipe"
+        assert feats["1.1.2"].status == FeatureStatus.idea
+        assert feats["1.1.2"].value == 5 and feats["1.1.2"].effort == 4
+        assert feats["1.1.3"].notes == "Also unterminated, last in the table"
+
+    def test_a_write_closes_the_row_and_leaves_its_neighbours_alone(self):
+        result = parser.transform_feature_notes(UNTERMINATED_PRODUCT, "1.1.2", "Edited")
+        lines = result.splitlines()
+        assert "| 1.1.1 | Login | Live | 8 | 3 | Note that lost its closing pipe |" in lines
+        assert any(l.startswith("| 1.1.2 | Logout | Idea | 5 | 4 | Edited ") for l in lines)
+        assert "<br>" not in result
+        assert all(l.endswith("|") for l in lines if l.startswith("| 1."))
+        feats = {f.wbs: f for f in parser._parse_text(result).all_features}
+        assert sorted(feats) == ["1.1.1", "1.1.2", "1.1.3", "1.2.1"]
+
+    def test_a_write_on_the_unterminated_row_itself_does_not_touch_the_next_row(self):
+        result = parser.transform_feature_notes(UNTERMINATED_PRODUCT, "1.1.1", "Edited")
+        feats = {f.wbs: f for f in parser._parse_text(result).all_features}
+        assert feats["1.1.1"].notes == "Edited"
+        assert feats["1.1.2"].notes == "Next row, must stay its own row"
+        assert feats["1.1.2"].effort == 4  # not overwritten by the date stamp of the previous row
+
+    def test_a_row_open_at_the_end_of_a_table_does_not_eat_the_next_heading(self):
+        result = parser.transform_feature_status(UNTERMINATED_PRODUCT, "1.1.3", FeatureStatus.in_progress)
+        assert "\n#### 1.2 Dashboard\n" in result
+        assert "| 1.1.3 | Reset | In-Progress | 2 | 2 | Also unterminated, last in the table |" in result
+
+    def test_the_blank_line_before_a_heading_is_kept_after_the_healed_row(self):
+        result = parser._normalize_corrupted_rows(UNTERMINATED_PRODUCT)
+        assert "last in the table |\n\n#### 1.2 Dashboard" in result
+
+    def test_a_split_cell_whose_continuation_ends_with_a_pipe_still_joins(self):
+        # CORRUPTED_PRODUCT: the genuine multi-line recovery is unchanged.
+        result = parser._normalize_corrupted_rows(CORRUPTED_PRODUCT)
+        assert "AM Tested: still broken, more detail here. |" in result
+        assert "| 1.1.2 | Logout | Scoped | | | Fine |" in result.splitlines()
+
+
+class TestPipesInCells:
+    """A literal "|" in free text is stored as &#124; so it cannot add a column (it split 7.1.3's notes and
+    duplicated its tail on the next write)."""
+
+    NOTE = "GET /coverage/status | summary | owner_status/serial_numbers/<serials>"
+
+    def test_notes_with_pipes_stay_one_cell(self):
+        result = parser.transform_feature_notes(MINIMAL_PRODUCT, "1.1.1", self.NOTE)
+        row = next(l for l in result.splitlines() if l.startswith("| 1.1.1 "))
+        cells = [c.strip() for c in row.split("|")[1:-1]]
+        assert cells[5] == "GET /coverage/status &#124; summary &#124; owner_status/serial_numbers/<serials>"
+        assert len(cells) == 11  # the 6 columns plus the stamped trailing ones, none added by the pipes
+        login = next(f for f in parser._parse_text(result).all_features if f.wbs == "1.1.1")
+        assert login.status == FeatureStatus.live and login.value == 8 and login.effort == 3
+
+    def test_a_second_write_after_a_pipe_does_not_duplicate_or_shift_anything(self):
+        once = parser.transform_feature_notes(MINIMAL_PRODUCT, "1.1.1", self.NOTE)
+        twice = parser.transform_feature_score(once, "1.1.1", 9, 2)
+        twice = parser.transform_feature_status(twice, "1.1.1", FeatureStatus.released)
+        row = next(l for l in twice.splitlines() if l.startswith("| 1.1.1 "))
+        assert row.count("owner_status/serial_numbers") == 1
+        assert row.count("&#124;") == 2 and len([c for c in row.split("|")[1:-1]]) == 11
+        login = next(f for f in parser._parse_text(twice).all_features if f.wbs == "1.1.1")
+        assert (login.status, login.value, login.effort) == (FeatureStatus.released, 9, 2)
+
+    def test_escaping_is_idempotent(self):
+        once = parser.transform_feature_notes(MINIMAL_PRODUCT, "1.1.1", self.NOTE)
+        stored = next(f for f in parser._parse_text(once).all_features if f.wbs == "1.1.1").notes
+        again = parser.transform_feature_notes(once, "1.1.1", stored)
+        assert next(f for f in parser._parse_text(again).all_features if f.wbs == "1.1.1").notes == stored
+        assert "&amp;" not in again
+
+    def test_a_feature_name_with_a_pipe_stays_one_cell(self):
+        result = parser.transform_feature_name(MINIMAL_PRODUCT, "1.1.1", "Login | SSO")
+        login = next(f for f in parser._parse_text(result).all_features if f.wbs == "1.1.1")
+        assert login.name == "Login &#124; SSO"
+        assert login.status == FeatureStatus.live and login.notes == "Auth login"
+
+    def test_an_added_feature_with_pipes_in_name_and_notes_is_one_row(self):
+        req = NewFeature(wbs_prefix="1.1", name="A | B", notes="x | y", status=FeatureStatus.idea)
+        result, feature = parser.transform_add_feature(MINIMAL_PRODUCT, req)
+        row = next(l for l in result.splitlines() if l.startswith(f"| {feature.wbs} "))
+        assert row.split(" | ")[1] == "A &#124; B"
+        added = next(f for f in parser._parse_text(result).all_features if f.wbs == feature.wbs)
+        assert added.name == "A &#124; B" and added.notes == "x &#124; y"
+        assert feature.name == added.name and feature.notes == added.notes
+
+    def test_an_owner_with_a_pipe_does_not_add_a_column(self):
+        result = parser.transform_feature_owner(MINIMAL_PRODUCT, "1.1.1", "Ann | Bob")
+        login = next(f for f in parser._parse_text(result).all_features if f.wbs == "1.1.1")
+        assert login.owner == "Ann &#124; Bob"
+        assert login.status == FeatureStatus.live
+
+
 class TestTransformFeatureScore:
     def test_sets_both_values(self):
         result = parser.transform_feature_score(MINIMAL_PRODUCT, "1.1.2", 6, 3)

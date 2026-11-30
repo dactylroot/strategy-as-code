@@ -28,6 +28,22 @@ def _normalize_status_str(status_str: str) -> str:
 _MAX_ROW_RECOVERY_LINES = 50
 
 
+# A line that opens a new feature row ("| 1.2.3 |", "| 2.1.2a |") or a new heading. A buffered row whose
+# closing "|" is missing ends here instead of swallowing the line: continuation lines of a split cell are
+# note text, which never starts like either.
+_NEW_BLOCK_LINE = re.compile(r"^(?:\|\s*\d+\.\d+\.\d+[a-z]?\s*\||#{1,6}\s)")
+
+
+def _heal_unterminated(buf: list[str]) -> tuple[str, int]:
+    """Close a buffered row that never got its closing "|": the row text with " |" appended, and how many
+    trailing blank lines it had absorbed (they belong after the row, not in its last cell)."""
+    blanks = 0
+    while buf and buf[-1] == "":
+        buf.pop()
+        blanks += 1
+    return "<br>".join(buf) + " |", blanks
+
+
 def _parse_feature_rows(block: str) -> list[list[str]]:
     """Split a feature table block into rows. Normally one row is one
     physical line, but a note saved before newlines were escaped (see
@@ -37,27 +53,35 @@ def _parse_feature_rows(block: str) -> list[list[str]]:
     with it - until a line closes the row, rejoining the buffered lines with
     "<br>" so the recovered cell reads the same as a properly-escaped one.
     This makes already-corrupted rows reappear instead of being silently
-    dropped."""
+    dropped. A buffered row ends early, without being joined to anything, at
+    a line that opens the next row or a heading (its own closing "|" was
+    simply lost)."""
     rows = []
     buf: list[str] | None = None
+
+    def add(row_text: str) -> None:
+        rows.append([c.strip() for c in row_text.split("|")[1:-1]])
+
     for raw_line in block.splitlines():
         line = raw_line.strip()
-        if buf is None:
-            if not line.startswith("|"):
-                continue
-            if line.endswith("|"):
-                row_text = line
+        if buf is not None:
+            if _NEW_BLOCK_LINE.match(line):
+                add(_heal_unterminated(buf)[0])
+                buf = None
             else:
-                buf = [line]
+                buf.append(line)
+                if line.endswith("|") or len(buf) >= _MAX_ROW_RECOVERY_LINES:
+                    add("<br>".join(buf))
+                    buf = None
                 continue
+        if not line.startswith("|"):
+            continue
+        if line.endswith("|"):
+            add(line)
         else:
-            buf.append(line)
-            if not line.endswith("|") and len(buf) < _MAX_ROW_RECOVERY_LINES:
-                continue
-            row_text = "<br>".join(buf)
-            buf = None
-        cells = [c.strip() for c in row_text.split("|")[1:-1]]
-        rows.append(cells)
+            buf = [line]
+    if buf is not None:
+        add(_heal_unterminated(buf)[0])
     return rows
 
 
@@ -67,21 +91,28 @@ def _normalize_corrupted_rows(text: str) -> str:
     transform_feature_notes), so the single-line regexes below (status/name/
     notes/score updates) can find and replace it. Applied at the start of
     every write so touching the file for any reason self-heals rows
-    corrupted by older versions of this code."""
+    corrupted by older versions of this code. A row that is only missing its
+    closing "|" is closed, not joined to the row or heading after it."""
     out_lines = []
     buf: list[str] | None = None
     for raw_line in text.split("\n"):
         line = raw_line.strip()
-        if buf is None:
-            if not line.startswith("|") or line.endswith("|"):
-                out_lines.append(raw_line)
+        if buf is not None:
+            if _NEW_BLOCK_LINE.match(line):
+                row, blanks = _heal_unterminated(buf)
+                out_lines.append(row)
+                out_lines.extend([""] * blanks)
+                buf = None
             else:
-                buf = [line]
-            continue
-        buf.append(line)
-        if line.endswith("|") or len(buf) >= _MAX_ROW_RECOVERY_LINES:
-            out_lines.append("<br>".join(buf))
-            buf = None
+                buf.append(line)
+                if line.endswith("|") or len(buf) >= _MAX_ROW_RECOVERY_LINES:
+                    out_lines.append("<br>".join(buf))
+                    buf = None
+                continue
+        if not line.startswith("|") or line.endswith("|"):
+            out_lines.append(raw_line)
+        else:
+            buf = [line]
     if buf is not None:
         out_lines.extend(buf)
     return "\n".join(out_lines)
@@ -301,6 +332,15 @@ def add_feature(path: Path, req: NewFeature) -> Feature:
 
 # ── Pure transform functions (text-in / text-out, no I/O) ────────────────────
 
+def _cell_text(value: str) -> str:
+    """Make free text safe for one table cell. A line break would split the row across physical lines and a
+    literal "|" would add a column (shifting every later cell, and with a duplicated tail on the next write);
+    "&#124;" survives the plain split("|") the row regexes use and renders as "|" in HTML, the same encoding
+    bugs.py uses. Idempotent: "&" is left alone, so re-saving already-escaped text changes nothing."""
+    return (str(value).replace("\r\n", "<br>").replace("\n", "<br>").replace("\r", "<br>")
+            .replace("|", "&#124;"))
+
+
 def _touch_last_updated(text: str, wbs: str) -> str:
     """Bump the Last Updated (11th) column to today - called at the end of
     every mutating feature transform, mirroring the Created At column that's
@@ -323,6 +363,7 @@ def transform_feature_name(text: str, wbs: str, new_name: str) -> str:
         rf"^(\| {re.escape(wbs)} \| )[^|]+(\| {_STATUS_PAT} \| .*\|)$",
         re.MULTILINE,
     )
+    new_name = _cell_text(new_name)
     new_text, n = pattern.subn(lambda m: f"{m.group(1)}{new_name} {m.group(2)}", text)
     if n != 1:
         raise ValueError(f"Expected 1 match for WBS {wbs!r}, got {n}")
@@ -331,7 +372,7 @@ def transform_feature_name(text: str, wbs: str, new_name: str) -> str:
 
 def transform_feature_notes(text: str, wbs: str, new_notes: str) -> str:
     text = _normalize_corrupted_rows(text)
-    new_notes = new_notes.replace("\r\n", "<br>").replace("\n", "<br>").replace("\r", "<br>")
+    new_notes = _cell_text(new_notes)
     # Match 6-column rows; any trailing columns (Flag/Owner/UAT Confirmed)
     # captured in group 3 and preserved as-is, however many there are.
     pattern = re.compile(
@@ -398,7 +439,7 @@ def transform_feature_flagged(text: str, wbs: str, flagged: bool) -> str:
 
 def transform_feature_owner(text: str, wbs: str, owner: str | None) -> str:
     """Set or clear the Owner (8th column) on a feature row."""
-    text = _set_feature_trailing_cell(text, wbs, 7, owner or "")
+    text = _set_feature_trailing_cell(text, wbs, 7, _cell_text(owner or ""))
     return _touch_last_updated(text, wbs)
 
 
@@ -485,18 +526,19 @@ def transform_add_feature(text: str, req: NewFeature, *, created_at: str | None 
 
     v_str = str(req.value) if req.value is not None else ""
     e_str = str(req.effort) if req.effort is not None else ""
-    encoded_notes = req.notes.replace("\r\n", "<br>").replace("\n", "<br>").replace("\r", "<br>")
+    encoded_notes = _cell_text(req.notes)
+    encoded_name = _cell_text(req.name)
     # created_at is only ever passed by transform_move_feature, to carry a
     # feature's original creation date across a WBS reassignment rather than
     # resetting it - a brand-new feature always gets today's date.
     created_at_col = created_at or date.today().isoformat()
     last_updated_col = date.today().isoformat()
-    new_row = (f"| {new_wbs} | {req.name} | {req.status.value} | {v_str} | {e_str} | {encoded_notes} | "
+    new_row = (f"| {new_wbs} | {encoded_name} | {req.status.value} | {v_str} | {e_str} | {encoded_notes} | "
                f" | {req.owner or ''} |  | {created_at_col} | {last_updated_col} |")
     insert_pos = sub_m.end() + last_row_m.end()
     new_text = text[:insert_pos] + "\n" + new_row + text[insert_pos:]
     return new_text, Feature(
-        wbs=new_wbs, name=req.name, status=req.status, notes=req.notes,
+        wbs=new_wbs, name=encoded_name, status=req.status, notes=encoded_notes,
         value=req.value, effort=req.effort, owner=req.owner,
         created_at=created_at_col, last_updated=last_updated_col,
     )
