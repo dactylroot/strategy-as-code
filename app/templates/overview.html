@@ -89,6 +89,14 @@
     .prog .ini-body .change > summary { cursor:pointer; color:var(--muted); }
     @media (max-width:40rem) { .prog details.ini > summary { grid-template-columns:1fr 4.5ch; } .prog .ini-bar, .prog .ini-chips { grid-column:1 / -1; } }
     .prog a { color:var(--link); }
+    .prog .psearch { display:flex; flex-wrap:wrap; gap:8px 12px; align-items:center; margin:0 0 10px; }
+    .prog .psearch input[type=search] { flex:1 1 18rem; font:inherit; padding:6px 10px; border:1px solid var(--line); border-radius:4px; background:var(--color-bg-card); color:inherit; }
+    .prog .psearch select { font:inherit; padding:6px 8px; border:1px solid var(--line); border-radius:4px; background:var(--color-bg-card); color:inherit; max-width:20rem; }
+    .prog .ini-body li.hit { background:var(--color-amber-bg); border-radius:3px; }
+    .prog .ini-body li.dim { opacity:.5; }
+    .prog .ps-list { list-style:none; margin:0; padding:0; border:1px solid var(--line); border-radius:var(--radius); background:var(--color-bg-card); }
+    .prog .ps-list li { padding:8px 12px; border-bottom:1px solid var(--color-border-subtle); display:flex; flex-wrap:wrap; gap:4px 10px; align-items:baseline; }
+    .prog .ps-list li:last-child { border-bottom:0; }
 {% endblock %}
 {% block content %}
 <div class="prog">
@@ -108,6 +116,7 @@
       {% if not i %}<label>Name <input type="text" name="name" required maxlength="120"></label>
       <p class="ini-dup wide warn" role="status" hidden></p>{% endif %}
       <label>Size <select name="kind"><option value="major"{% if i and i.kind == 'major' %} selected{% endif %}>Major</option><option value="minor"{% if not i or i.kind == 'minor' %} selected{% endif %}>Minor</option></select></label>
+      {% if i %}<label class="wide">Author <input type="text" name="owner" value="{{ i.owner }}" maxlength="120" placeholder="email"></label>{% endif %}
       <label class="wide">Goal <textarea name="goal" rows="2" placeholder="What changes for customers or the business">{{ i.goal if i }}</textarea></label>
       <label class="wide">Success <textarea name="success" rows="2" placeholder="How we will know it worked">{{ i.success if i }}</textarea></label>
       <fieldset class="wide"><legend>Ask projects to plan their part</legend>
@@ -124,9 +133,9 @@
     </form>
   {% endmacro %}
   {% macro ini_row(i, hide=false) %}
-    <details class="ini"{% if hide %} hidden data-done{% endif %}>
+    <details class="ini"{% if hide %} hidden data-done{% endif %} data-ini="{{ i.name }}">
       <summary>
-        <span class="ini-name">{{ i.name }} <span class="muted">({{ i.kind }}{% if i.status == 'Planned' %} &middot; planned{% elif i.status == 'Draft' %} &middot; draft{% endif %})</span></span>
+        <span class="ini-name">{{ i.name }} <span class="muted">({{ i.kind }}{% if i.status == 'Planned' %} &middot; planned{% elif i.status == 'Draft' %} &middot; draft{% endif %}{% if i.owner %} &middot; {{ i.owner }}{% endif %})</span></span>
         {% if i.status == 'Draft' %}
         <span class="muted ini-bar">draft &middot; no features yet</span>
         <b class="ini-count muted">&ndash;</b>
@@ -152,6 +161,7 @@
         {% endif %}
       </summary>
       <div class="ini-body">
+        {% if i.owner or i.created %}<p class="muted">Added{% if i.owner %} by {{ i.owner }}{% endif %}{% if i.created %} on {{ i.created }}{% endif %}</p>{% endif %}
         {% if i.goal or i.success %}<p>{% if i.goal %}<b>Goal:</b> {{ i.goal }}{% endif %}{% if i.success %}<br><b>Success:</b> {{ i.success }}{% endif %}</p>{% endif %}
         {% if i.asks %}
         <h3>Asked to plan</h3>
@@ -176,9 +186,10 @@
         {% for project, group in i.members | groupby('project') %}
         <h3><a href="{{ projects_url() }}/{{ project }}/roadmap?initiative={{ i.name | urlencode }}" title="Open this initiative in {{ project }}'s roadmap">{{ project }}</a></h3>
         <ul>{% for m in group %}
-          <li><a href="{{ projects_url() }}/{{ project }}/features?q={{ m.wbs | urlencode }}" title="Find {{ m.wbs }} in {{ project }}'s features"><code>{{ m.wbs }}</code></a>
+          <li data-ref="{{ project }}:{{ m.wbs }}"><a href="{{ projects_url() }}/{{ project }}/features?q={{ m.wbs | urlencode }}" title="Find {{ m.wbs }} in {{ project }}'s features"><code>{{ m.wbs }}</code></a>
             {% if m.name %}{{ m.name }}{% endif %}
             <span class="{{ 'ok' if m.done else ('bad' if m.missing else 'muted') }}">{{ m.stage }}</span>
+            {% if m.owner %}<span class="muted">{{ m.owner }}</span>{% endif %}
             {% if m.blocked_by %}<span class="warn">blocked by {{ m.blocked_by | join(', ') }}</span>{% endif %}
             <span class="badge">{{ 'declared in PROGRAM.MD' if m.source == 'declared' else 'matched by name' }}</span></li>
         {% endfor %}</ul>
@@ -320,6 +331,11 @@
   </div>
   {% if initiatives or can_manage %}
   <h2 class="sec">Program initiatives</h2>
+  <div class="psearch" role="search">
+    <input type="search" id="ps-q" placeholder="Search initiatives, features, bugs, inbox" aria-label="Search initiatives, features, bugs and inbox" autocomplete="off">
+    <select id="ps-owner" aria-label="Submitted by"><option value="">Anyone</option>{% for o in search.owners %}<option value="{{ o }}">{{ o }}</option>{% endfor %}</select>
+    <span class="muted" id="ps-count" role="status"></span>
+  </div>
   <div class="tools">
     <span class="muted">{{ (active | length) - (drafts | length) }} in progress or planned{% if drafts %}, {{ drafts | length }} draft{{ '' if drafts | length == 1 else 's' }} below{% endif %}. Initiatives with the same name in several projects are combined.</span>
     {% if finished %}<button type="button" class="btn btn-ghost" id="toggle-done" aria-expanded="false">Show completed ({{ finished | length }})</button>{% endif %}
@@ -334,15 +350,93 @@
     {% for i in active %}{{ ini_row(i) }}{% else %}<p class="muted" style="padding:10px 12px;margin:0">No initiatives in progress.</p>{% endfor %}
     {% for i in finished %}{{ ini_row(i, true) }}{% endfor %}
   </div>
+  <p class="muted" id="ps-none" hidden>No initiatives match.</p>
   {% endif %}
+  <section id="ps-out" hidden>
+    <h2 class="sec">Matches outside initiatives</h2>
+    <ul class="ps-list" id="ps-list"></ul>
+  </section>
+  <script type="application/json" id="ps-data">{{ search | tojson }}</script>
   <script>
     (function () {
       var td = document.getElementById('toggle-done');
+      (function () {
+        var data = JSON.parse(document.getElementById('ps-data').textContent);
+        var qBox = document.getElementById('ps-q'), whoBox = document.getElementById('ps-owner'), count = document.getElementById('ps-count');
+        var out = document.getElementById('ps-out'), list = document.getElementById('ps-list'), none = document.getElementById('ps-none');
+        if (!qBox) return;
+        var byName = {}; data.initiatives.forEach(function (i) { byName[i.name] = i; });
+        var base = '{{ projects_url() }}';
+        var PATH = { feature: 'features', bug: 'bugs', inbox: 'inbox' };
+        var LABEL = { feature: ['feature', 'features'], bug: ['bug', 'bugs'], inbox: ['inbox item', 'inbox items'] };
+        function ok(hay, by, ws, who) {
+          return ws.every(function (w) { return hay.indexOf(w) >= 0; }) && (!who || (by || '').toLowerCase().indexOf(who) >= 0);
+        }
+        function plural(n, pair) { return n + ' ' + pair[n === 1 ? 0 : 1]; }
+        function apply() {
+          var ws = qBox.value.toLowerCase().split(/\s+/).filter(Boolean), who = whoBox.value.toLowerCase(), active = ws.length > 0 || !!who;
+          var doneShown = !!td && td.getAttribute('aria-expanded') === 'true', shown = 0;
+          document.querySelectorAll('.prog .inis details.ini').forEach(function (d) {
+            var i = byName[d.dataset.ini], hits = [];
+            d.querySelectorAll('li[data-ref]').forEach(function (li) { li.classList.remove('hit', 'dim'); });
+            if (!active || !i) {
+              d.hidden = d.hasAttribute('data-done') && !doneShown;
+              if (d.dataset.auto) { d.open = false; delete d.dataset.auto; }
+              shown += d.hidden ? 0 : 1; return;
+            }
+            hits = i.members.filter(function (m) { return ok(m.haystack, m.owner, ws, who); });
+            var hit = ok(i.haystack, i.owner, ws, who) || hits.length > 0;
+            d.hidden = !hit;
+            if (!hit) return;
+            shown++;
+            if (!d.open) { d.open = true; d.dataset.auto = '1'; }
+            var refs = {}; hits.forEach(function (m) { refs[m.project + ':' + m.wbs] = 1; });
+            d.querySelectorAll('li[data-ref]').forEach(function (li) {
+              if (hits.length) li.classList.add(refs[li.dataset.ref] ? 'hit' : 'dim');
+            });
+          });
+          var recs = active ? data.records.filter(function (r) { return ok(r.haystack, r.owner, ws, who); }) : [];
+          var outside = recs.filter(function (r) { return r.kind !== 'feature' || !r.initiative; });
+          list.textContent = '';
+          outside.slice(0, 100).forEach(function (r) {
+            var li = document.createElement('li'), a = document.createElement('a');
+            a.href = base + '/' + r.project + '/' + PATH[r.kind] + (r.kind === 'feature' ? '?q=' + encodeURIComponent(r.ref) : '');
+            a.textContent = r.project + ':' + r.ref;
+            var chip = document.createElement('span'); chip.className = 'chip'; chip.textContent = LABEL[r.kind][0] + ' \u00b7 ' + r.state;
+            var t = document.createElement('span'); t.textContent = r.title;
+            li.appendChild(a); li.appendChild(chip); li.appendChild(t);
+            if (r.owner) { var o = document.createElement('span'); o.className = 'muted'; o.textContent = r.owner; li.appendChild(o); }
+            list.appendChild(li);
+          });
+          if (outside.length > 100) { var more = document.createElement('li'); more.className = 'muted'; more.textContent = 'and ' + (outside.length - 100) + ' more'; list.appendChild(more); }
+          out.hidden = !outside.length;
+          if (none) none.hidden = !active || shown > 0;
+          var n = { feature: 0, bug: 0, inbox: 0 }; recs.forEach(function (r) { n[r.kind]++; });
+          count.textContent = !active ? '' : [plural(shown, ['initiative', 'initiatives'])].concat(['feature', 'bug', 'inbox'].filter(function (k) { return n[k]; })
+            .map(function (k) { return plural(n[k], LABEL[k]); })).join(', ');
+          try {
+            var u = new URL(location.href); u.searchParams.delete('q'); u.searchParams.delete('owner');
+            if (qBox.value.trim()) u.searchParams.set('q', qBox.value.trim());
+            if (whoBox.value) u.searchParams.set('owner', whoBox.value);
+            history.replaceState(null, '', u);
+          } catch (e) {}
+        }
+        var qs = new URLSearchParams(location.search);
+        qBox.value = qs.get('q') || '';
+        var wanted = qs.get('owner') || '';
+        if (wanted && !Array.prototype.some.call(whoBox.options, function (o) { return o.value === wanted; })) {
+          var extra = document.createElement('option'); extra.value = extra.textContent = wanted; whoBox.appendChild(extra);
+        }
+        whoBox.value = wanted;
+        qBox.addEventListener('input', apply); whoBox.addEventListener('change', apply);
+        window.programSearchApply = apply;
+        apply();
+      })();
       if (td) td.addEventListener('click', function () {
         var open = td.getAttribute('aria-expanded') !== 'true';
         td.setAttribute('aria-expanded', open ? 'true' : 'false');
         td.textContent = (open ? 'Hide' : 'Show') + ' completed (' + document.querySelectorAll('.prog .inis details.ini[data-done]').length + ')';
-        document.querySelectorAll('.prog .inis details.ini[data-done]').forEach(function (d) { d.hidden = !open; });
+        if (window.programSearchApply) window.programSearchApply();
       });
       var apiBase = '{{ projects_url() }}'.replace(/\/p$/, '') + '/api/program/initiatives';
       function inForm(nf) {
@@ -378,6 +472,7 @@
           var asks = Array.prototype.filter.call(nf.querySelectorAll('input[name=ask]'), function (c) { return c.checked; })
             .map(function (c) { return { project: c.value, text: f['hint-' + c.value].value.trim() }; });
           var body = { kind: f.kind.value, goal: f.goal.value.trim(), success: f.success.value.trim(), draft: f.draft.checked, asks: asks };
+          if (existing && f.owner) body.owner = f.owner.value.trim();
           go.disabled = true; msg.textContent = existing ? 'Saving\u2026' : 'Creating\u2026';
           try {
             if (existing) await call('PATCH', apiBase + '/' + encodeURIComponent(existing), body);

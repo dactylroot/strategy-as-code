@@ -234,11 +234,17 @@ A bug does not wait: `POST /api/inbox` with `type: bug` adds the row to BUGS.MD 
 
 ```markdown
 ### Search Overhaul (Major, Draft)
+Owner: sean.nilsen@trace3.com
+Created: 2026-12-03
 Goal: Customers find products in one query across web and app.
 Success: One query returns products and help articles in under 300 ms.
 Ask platform: Search index API
 Ask storefront: Results page
 ```
+
+`Owner:` and `Created:` record the author the way features and bugs do: creating an initiative from the UI, API or `strategy initiative add` stamps the signed-in email and today's date. The date is written once and never changes; `PATCH` with `owner` (or `strategy initiative set --owner`) hands the initiative to someone else. `scripts/backfill_initiative_authors.py <manifest clone>` fills in older initiatives from the commit that added them (a report unless `--write`; bot commits are skipped).
+
+**Searching the program.** The Program overview has one search box and a Submitted by selector. A search covers initiatives (name, aliases, goal, success, author, and the name, notes and owner of every member feature), features outside any initiative, open bugs (Open and Investigating; Resolved and closed bugs are not searched) and items waiting in each project's inbox. Every word must match, and the owner is the feature owner, bug owner, inbox submitter or initiative author. `?q=` and `owner=` in the page address share a search. `GET /api/program/search?q=&owner=` returns `{initiatives, records}`, `GET /api/program/initiatives` accepts the same `q` and `owner`, and `strategy initiative search "words" --owner email` prints the matches.
 
 Program-level endpoints (hub administrators; they write the manifest, which needs `PROGRAM_MANIFEST_REPO` to be versioned): `GET /api/program/initiatives?status=draft,planned,in progress,complete` (default: all but Complete), `POST /api/program/initiatives`, `PATCH` and `DELETE /api/program/initiatives/<name>` (`draft: false` publishes a draft; the name cannot change), and `POST /api/program/initiatives/<name>/send` (`projects`, `ordered`). Sending writes one inbox item of type `initiative` into each asked project, a snapshot of the goal, success criteria and what the other projects were asked; `ordered` holds an ask until the projects it depends on have defined theirs. A project resolves its task with `POST /p/<key>/api/inbox/<id>/breakout` (`features: [{prefix, name, value, notes}]`), which adds the features, lists them under an initiative of the same name in its ABOUT.MD (tagged Major or Minor as the program says) and records the task as done, in one commit; or declines it with a reason. Each ask reads as Drafted, Sent, Breaking out, Defined or Declined, derived from the project's inbox and roadmap. An initiative with a task still open is not Complete, and one with no features yet is a Draft rather than in progress.
 

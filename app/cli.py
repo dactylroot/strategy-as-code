@@ -11,7 +11,8 @@
     strategy bug status 12 resolved --fix 0.4.2
     strategy bug close  12 --resolved-in 0.4.2
     strategy inbox breakout ID --feature "1.1:Index API:8" [--feature ...] [--link 1.2.3 ...]   (a project defines a planning task)
-    strategy initiative list [--all]
+    strategy initiative list [--all] [--query "words"] [--owner email]
+    strategy initiative search ["words"] [--owner email]
     strategy initiative add "Search Overhaul" --major --goal "..." --success "..." --ask alpha="Index API" --ask beta
     strategy initiative set "Search Overhaul" [--minor] [--goal "..."] [--ask p=hint ...] [--publish]
     strategy initiative remove "Search Overhaul"
@@ -271,7 +272,13 @@ def build_parser() -> argparse.ArgumentParser:
                     help="a feature this project already has, to list under the initiative (repeatable)")
 
     ini = top.add_parser("initiative", help="program initiatives in the manifest").add_subparsers(dest="action", required=True)
-    ini.add_parser("list").add_argument("--all", action="store_true", help="include completed initiatives")
+    il = ini.add_parser("list")
+    il.add_argument("--all", action="store_true", help="include completed initiatives")
+    il.add_argument("--query", "-q", help="keep initiatives matching every word, in their own text or a member feature's")
+    il.add_argument("--owner", help="keep initiatives this email (part of it) wrote or holds a feature in")
+    se = ini.add_parser("search", help="search initiatives, features, open bugs and inbox items; closed bugs are not searched")
+    se.add_argument("query", nargs="?", default="", help="every word must match")
+    se.add_argument("--owner", help="part of the feature owner, bug owner, inbox submitter or initiative author email")
     for verb in ("add", "set"):
         ip = ini.add_parser(verb, help="create an initiative" if verb == "add" else "change the given parts of an initiative")
         ip.add_argument("name")
@@ -279,6 +286,8 @@ def build_parser() -> argparse.ArgumentParser:
         size.add_argument("--major", dest="kind", action="store_const", const="major")
         size.add_argument("--minor", dest="kind", action="store_const", const="minor")
         ip.add_argument("--goal"); ip.add_argument("--success")
+        if verb == "set":
+            ip.add_argument("--owner", help="hand the initiative to another author (the created date stays)")
         ip.add_argument("--ask", action="append", metavar="PROJECT[=HINT]",
                         help="ask a project to plan its part (repeatable; with 'set' replaces every ask)")
         ip.add_argument("--member", action="append", metavar="PROJECT:WBS", help="a feature in the initiative (repeatable)")
@@ -401,19 +410,37 @@ def _run_initiative(args: argparse.Namespace) -> str:
     reg = _program_registry(args)
     if args.action == "list":
         scope.set_registry(reg)
-        views, error = overview.unified_initiatives(overview.summarize_all())
+        rows = overview.summarize_all()
+        views, error = overview.unified_initiatives(rows)
         if error:
             raise CliError(f"program initiatives could not be read: {error}")
+        searching = bool(args.query or args.owner)
+        if searching:
+            hit = {i["name"] for i in overview.run_search(overview.search_index(rows, views), args.query or "", args.owner or "")["initiatives"]}
+            views = [v for v in views if v.name in hit]
         lines = []
         for v in views:
-            if v.status == "Complete" and not args.all:
+            if v.status == "Complete" and not (args.all or searching):
                 continue
             progress = "draft" if v.status == "Draft" else f"{v.done}/{v.total}"
-            lines.append(f"{v.name} ({v.kind})  {v.status}  {progress}")
+            lines.append(f"{v.name} ({v.kind})  {v.status}  {progress}" + (f"  by {v.owner}" if v.owner else ""))
             lines += [f"    asked {a['project']}: {a['state']}" + (f"  {a['text']}" if a["text"] else "") for a in v.asks]
             if v.pending:
                 lines.append(f"    requirements pending: {', '.join(v.pending)}")
         return "\n".join(lines) or "no initiatives in progress"
+    if args.action == "search":
+        scope.set_registry(reg)
+        rows = overview.summarize_all()
+        views, error = overview.unified_initiatives(rows)
+        if error:
+            raise CliError(f"program initiatives could not be read: {error}")
+        found = overview.run_search(overview.search_index(rows, views), args.query, args.owner or "")
+        lines = [f"initiative  {i['name']}  {i['status']}" + (f"  by {i['owner']}" if i["owner"] else "")
+                 + "".join(f"\n    {m['project']}:{m['wbs']}  {m['name']}" + (f"  {m['owner']}" if m["owner"] else "") for m in i["members"])
+                 for i in found["initiatives"]]
+        lines += [f"{r['kind']:<10}  {r['project']}:{r['ref']}  {r['title']}  [{r['state']}]" + (f"  {r['owner']}" if r["owner"] else "")
+                  + (f"  in {r['initiative']}" if r["initiative"] else "") for r in found["records"]]
+        return "\n".join(lines) or "no matches"
     actor = resolve_actor()
     msg = args.message
     if args.action == "send":
@@ -438,12 +465,12 @@ def _run_initiative(args: argparse.Namespace) -> str:
         transform = lambda t: _manifest.transform_add_initiative(   # noqa: E731
             t, args.name, kind=args.kind or "minor", members=members or [], aliases=args.alias or [],
             excludes=args.excludes or [], draft=not args.publish, goal=args.goal or "", success=args.success or "",
-            asks=asks or [])
+            asks=asks or [], owner=actor.email)
         verb = "added"
     else:
         transform = lambda t: _manifest.transform_update_initiative(   # noqa: E731
             t, args.name, kind=args.kind, members=members, aliases=args.alias, excludes=args.excludes,
-            draft=args.draft, goal=args.goal, success=args.success, asks=asks)
+            draft=args.draft, goal=args.goal, success=args.success, asks=asks, owner=args.owner)
         verb = "updated"
     written = edit_manifest(reg, transform, msg or f"initiative {verb}: {args.name}", actor)
     return f"initiative {args.name} {verb} ({_where(written)})"

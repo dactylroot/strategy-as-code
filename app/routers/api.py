@@ -1002,6 +1002,7 @@ class InitiativePatch(BaseModel):
     members: list[InitiativeMember] | None = None
     aliases: list[str] | None = None
     excludes: list[str] | None = None
+    owner: str | None = None             # reassign the author; the created date never changes
 
 
 class InitiativeSend(BaseModel):
@@ -1035,9 +1036,11 @@ def _manifest_write(registry, transform, message: str, request: Request) -> dict
 
 
 @router.get("/program/initiatives")
-async def list_program_initiatives(request: Request, status: str = ""):
+async def list_program_initiatives(request: Request, status: str = "", q: str = "", owner: str = ""):
     """Every program initiative with its rolled-up progress. `status` filters (comma separated:
-    Draft, Planned, In progress, Complete); Complete ones are only included when asked for."""
+    Draft, Planned, In progress, Complete); Complete ones are only included when asked for, unless `q` or
+    `owner` is given. `q` (every word) and `owner` (part of an email) keep the initiatives that match
+    themselves or through a member feature, as the program page's search does."""
     registry = _scope.get_registry()
     if registry is None or _scope.scope_key():
         raise HTTPException(status_code=404, detail="Program initiatives are only available on the program.")
@@ -1045,8 +1048,29 @@ async def list_program_initiatives(request: Request, status: str = ""):
     views, error = _overview.unified_initiatives(rows)
     if error:
         raise HTTPException(status_code=500, detail=f"Program initiatives could not be read: {error}")
-    want = {s.strip().lower() for s in status.split(",") if s.strip()} or {"draft", "planned", "in progress"}
-    return {"initiatives": [v.as_dict() for v in views if v.status.lower() in want]}
+    searching = bool(q.strip() or owner.strip())
+    want = {s.strip().lower() for s in status.split(",") if s.strip()} or (
+        {"draft", "planned", "in progress", "complete"} if searching else {"draft", "planned", "in progress"})
+    chosen = [v for v in views if v.status.lower() in want]
+    if searching:
+        hit = {i["name"] for i in _overview.run_search(_overview.search_index(rows, chosen), q, owner)["initiatives"]}
+        chosen = [v for v in chosen if v.name in hit]
+    return {"initiatives": [v.as_dict() for v in chosen]}
+
+
+@router.get("/program/search")
+async def search_program(q: str = "", owner: str = ""):
+    """Search the whole program: initiatives (by name, goal, success, author, or any member feature), and the
+    features, open bugs and inbox items that match. `q` needs every word; `owner` is part of an email, the
+    feature owner, bug owner, inbox submitter or initiative author. Closed bugs are not searched."""
+    registry = _scope.get_registry()
+    if registry is None or _scope.scope_key():
+        raise HTTPException(status_code=404, detail="Program search is only available on the program.")
+    rows = await run_in_threadpool(_overview.summarize_all)
+    views, error = _overview.unified_initiatives(rows)
+    if error:
+        raise HTTPException(status_code=500, detail=f"Program initiatives could not be read: {error}")
+    return _overview.run_search(_overview.search_index(rows, views), q, owner)
 
 
 @router.get("/program/initiatives/match")
@@ -1075,7 +1099,8 @@ async def create_program_initiative(body: InitiativeCreate, request: Request):
     _check_projects(registry, body)
     transform = partial(_manifest.transform_add_initiative, name=body.name, kind=body.kind, draft=body.draft,
                         goal=body.goal, success=body.success, asks=[(a.project, a.text) for a in body.asks],
-                        members=[(m.project, m.wbs) for m in body.members], aliases=body.aliases, excludes=body.excludes)
+                        members=[(m.project, m.wbs) for m in body.members], aliases=body.aliases, excludes=body.excludes,
+                        owner=request_email(request))
     return await run_in_threadpool(_manifest_write, registry, transform, f"UI: add initiative {body.name}", request)
 
 
@@ -1085,7 +1110,7 @@ async def update_program_initiative(name: str, body: InitiativePatch, request: R
     _check_projects(registry, body)
     transform = partial(_manifest.transform_update_initiative, name=name, kind=body.kind, draft=body.draft,
                         goal=body.goal, success=body.success, aliases=body.aliases, excludes=body.excludes,
-                        asks=None if body.asks is None else [(a.project, a.text) for a in body.asks],
+                        owner=body.owner, asks=None if body.asks is None else [(a.project, a.text) for a in body.asks],
                         members=None if body.members is None else [(m.project, m.wbs) for m in body.members])
     return await run_in_threadpool(_manifest_write, registry, transform, f"UI: update initiative {name}", request)
 

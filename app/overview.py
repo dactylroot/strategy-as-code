@@ -6,6 +6,7 @@ hides the others.
 """
 from __future__ import annotations
 import copy
+import re
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -55,6 +56,9 @@ class ProjectSummary:
     stages_by_wbs: dict[str, tuple[str, str]] = field(default_factory=dict)  # wbs -> (name, stage)
     initiative_members: list[tuple[str, str, list[str]]] = field(default_factory=list)  # ABOUT.MD: name, kind, WBS codes
     initiative_tasks: list[dict] = field(default_factory=list)  # planning tasks sent here: initiative, state, created, age_days, stale, reason
+    feature_info: dict[str, dict] = field(default_factory=dict)  # wbs -> owner, notes: what an initiative's members add to a search
+    search_records: list[dict] = field(default_factory=list)     # features and open bugs, searchable (from the files, so cached with them)
+    inbox_records: list[dict] = field(default_factory=list)      # items waiting in the inbox, searchable (read live)
 
 
 @dataclass
@@ -75,6 +79,8 @@ class ProgramInitiativeView:
     draft: bool = False                  # tagged Draft in PROGRAM.MD (it shows as status Draft until a project has work for it)
     goal: str = ""
     success: str = ""
+    owner: str = ""                      # the author's email (PROGRAM.MD `Owner:`)
+    created: str = ""                    # ISO date the initiative was created (PROGRAM.MD `Created:`)
     asks: list[dict] = field(default_factory=list)      # project, text, state, detail, waiting_on: the planning task each project is asked to do
     pending: list[str] = field(default_factory=list)    # projects still to define their part (task sent, not yet broken out)
     names: list[str] = field(default_factory=list)       # the name and its aliases, normalized: what a new initiative's name is matched against
@@ -99,7 +105,7 @@ class ProgramInitiativeView:
     def as_dict(self) -> dict:
         d = {k: getattr(self, k) for k in (
             "name", "kind", "status", "done", "total", "awaiting_uat", "blocked", "kinds_differ", "members", "projects",
-            "declared", "draft", "goal", "success", "asks", "pending", "separate_of")}
+            "declared", "draft", "goal", "success", "owner", "created", "asks", "pending", "separate_of")}
         return {**d, "pct": self.pct, "merged_from": self.merged_from, "reach": self.reach}
 
 
@@ -124,6 +130,9 @@ def _load_content(s: ProjectSummary, root) -> None:
     s.flagged = sum(1 for f in feats if f.flagged)
     s.in_progress = [(f.wbs, f.name, f.owner or "") for f in feats
                      if f.status in (FeatureStatus.in_progress, FeatureStatus.planned)]
+    s.feature_info = {f.wbs: {"owner": f.owner or "", "notes": f.notes} for f in feats}
+    s.search_records = [search_record("feature", s.key, f.wbs, f.name, f.notes, f.owner or "", stage_of(f))
+                        for f in feats if f.status != FeatureStatus.declined]
 
     bfile = root / "BUGS.MD"
     if bfile.exists():
@@ -131,6 +140,8 @@ def _load_content(s: ProjectSummary, root) -> None:
         s.bug_total = len(doc.active)
         s.bugs = {sev.value: sum(1 for b in doc.active if b.severity == sev) for sev in BugSeverity}
         s.bug_status = {st.value: sum(1 for b in doc.active if b.status == st) for st in BugStatus}
+        s.search_records += [search_record("bug", s.key, str(b.id), b.title, b.notes, b.owner or "", b.severity.value)
+                             for b in doc.active if b.status in (BugStatus.open, BugStatus.investigating)]
 
     afile = root / "ABOUT.MD"
     if afile.exists():
@@ -146,7 +157,8 @@ def _load_content(s: ProjectSummary, root) -> None:
 
 
 _CONTENT_FIELDS = ("title", "features", "total", "done_pct", "in_progress", "awaiting_uat", "flagged",
-                   "bugs", "bug_total", "bug_status", "initiatives", "version", "stages_by_wbs", "initiative_members")
+                   "bugs", "bug_total", "bug_status", "initiatives", "version", "stages_by_wbs", "initiative_members",
+                   "feature_info", "search_records")
 _cache: dict[tuple[str, str], dict] = {}
 
 
@@ -166,6 +178,21 @@ def _fill_content(s: ProjectSummary, project, root, sha: str | None) -> None:
 
 
 STAGES = ("Idea", "Scored", "In-Progress", "Live", "Released")
+
+
+def stage_of(f) -> str:
+    stage = "In-Progress" if f.status == FeatureStatus.planned else f.stage
+    return "Idea" if stage == "Gap" else stage
+
+
+def _snippet(text: str, limit: int = 400) -> str:
+    return re.sub(r"\s+", " ", re.sub(r"[*_`]", "", text or "")).strip()[:limit]
+
+
+def search_record(kind: str, project: str, ref: str, title: str, text: str, owner: str, state: str) -> dict:
+    """One searchable thing on the program page: a feature (ref = WBS code), an open bug (ref = id) or an inbox item (ref = item id).
+    `state` is the stage, severity or item kind the result is labelled with."""
+    return {"kind": kind, "project": project, "ref": ref, "title": title, "text": _snippet(text), "owner": owner.strip(), "state": state}
 
 
 def _summarize(key: str) -> ProjectSummary:
@@ -195,6 +222,8 @@ def _summarize(key: str) -> ProjectSummary:
         _fill_content(s, project, root, st.sha)
 
         waiting = inbox_lib.list_items(root)
+        s.inbox_records = [search_record("inbox", s.key, i.id, i.title, i.body, i.submitter if i.submitter != "anonymous" else "", i.kind)
+                           for i in waiting]
         s.inbox_count = len(waiting)
         s.inbox_oldest_days = max((i.age_days for i in waiting), default=0)
         s.inbox_stale = sum(1 for i in waiting if i.stale)
@@ -280,6 +309,7 @@ class _Group:
         self.name, self.declared, self.excludes, self.separate_of = name, declared, set(excludes), separate_of
         self.names: set[str] = {normalize_name(name)}      # the name and its aliases, normalized
         self.draft, self.goal, self.success = False, "", ""
+        self.owner, self.created = "", ""
         self.asks: dict[str, str] = {}                      # project -> hint
         self.kinds: set[str] = {kind} if kind else set()
         self.members: dict[tuple[str, str], str] = {}     # (project, wbs) -> source
@@ -306,6 +336,7 @@ def _unify(program_inits, projects: list[ProjectSummary]) -> list[_Group]:
             g.kinds.add(ini.kind)
         g.excludes |= set(ini.excludes)
         g.draft, g.goal, g.success = g.draft or ini.draft, g.goal or ini.goal, g.success or ini.success
+        g.owner, g.created = g.owner or ini.owner, g.created or ini.created
         for project, hint in ini.asks:
             g.asks.setdefault(project, hint)
         for key in (ini.name, *ini.aliases):
@@ -361,7 +392,8 @@ def unified_initiatives(projects: list[ProjectSummary]) -> tuple[list[ProgramIni
             is_done = stage in _STAGE_DONE
             declined = stage == "Declined"
             v.members.append({"project": key, "wbs": wbs, "name": name, "stage": stage or "Unavailable",
-                              "done": is_done or declined, "missing": hit is None, "blocked_by": [], "source": source})
+                              "done": is_done or declined, "missing": hit is None, "blocked_by": [], "source": source,
+                              **(proj.feature_info.get(wbs, {"owner": "", "notes": ""}) if proj else {"owner": "", "notes": ""})})
             if declined:    # retired: listed, never counted
                 continue
             v.total += 1
@@ -384,7 +416,7 @@ def unified_initiatives(projects: list[ProjectSummary]) -> tuple[list[ProgramIni
         for key in dict.fromkeys(m["project"] for m in v.members):
             mine = [m for m in v.members if m["project"] == key]
             v.projects.append({"project": key, "done": sum(m["done"] for m in mine), "total": len(mine)})
-        v.draft, v.goal, v.success = g.draft, g.goal, g.success
+        v.draft, v.goal, v.success, v.owner, v.created = g.draft, g.goal, g.success, g.owner, g.created
         for key, hint in sorted(g.asks.items(), key=lambda kv: len(upstream.get(kv[0], ()))):   # dependencies first
             state, detail = ask_state(by_key.get(key), g.names)
             v.asks.append({"project": key, "text": hint, "state": state, "detail": detail})
@@ -426,3 +458,56 @@ def _transitive_deps(reg, key: str) -> set[str]:
             seen.add(d)
             stack.extend(reg.get(d).spec.depends_on)
     return seen
+
+
+# ── Program search: one index over initiatives, features, open bugs and the inbox ──
+
+def _hay(*parts) -> str:
+    return " ".join(p for p in parts if p).lower()
+
+
+def search_index(projects: list[ProjectSummary], views: list[ProgramInitiativeView]) -> dict:
+    """Everything the program page can search. An initiative's text covers its name, aliases, goal, success and author; each
+    member adds its feature's name, notes and owner, so a function described in a feature finds its initiative and
+    an owner finds the initiatives they hold features in. Bugs are the Open and Investigating ones; closed bugs
+    and Resolved ones awaiting UAT are left out. The inbox is read live, the rest comes from the cached files."""
+    member_of: dict[tuple[str, str], str] = {}
+    initiatives = []
+    for v in views:
+        for m in v.members:
+            member_of.setdefault((m["project"], m["wbs"]), v.name)
+        initiatives.append({
+            "name": v.name, "status": v.status, "owner": v.owner, "created": v.created,
+            "haystack": _hay(v.name, " ".join(v.names), v.goal, v.success, v.owner, v.status, v.kind),
+            "members": [{"project": m["project"], "wbs": m["wbs"], "name": m["name"], "stage": m["stage"], "owner": m["owner"],
+                         "haystack": _hay(m["name"], _snippet(m["notes"]), m["owner"], m["project"], m["wbs"], m["stage"])}
+                        for m in v.members if not m["missing"]],
+        })
+    records = []
+    for p in projects:
+        for r in p.search_records + p.inbox_records:
+            records.append({**r, "initiative": member_of.get((p.key, r["ref"]), "") if r["kind"] == "feature" else "",
+                            "haystack": _hay(r["title"], r["text"], r["owner"], r["project"], r["ref"], r["state"], r["kind"])})
+    owners = sorted({o for o in (*(i["owner"] for i in initiatives), *(m["owner"] for i in initiatives for m in i["members"]),
+                                 *(r["owner"] for r in records)) if o}, key=str.lower)
+    return {"initiatives": initiatives, "records": records, "owners": owners}
+
+
+def run_search(index: dict, q: str = "", owner: str = "") -> dict:
+    """The server-side twin of the page's filter: every word of `q` must appear, and `owner` is a case-insensitive
+    part of the owner's email. An initiative matches on its own text and author, or through a member feature;
+    `members` lists the matching features. Records are the features, open bugs and inbox items that match."""
+    words, who = q.lower().split(), owner.strip().lower()
+
+    def ok(haystack: str, by: str) -> bool:
+        return all(w in haystack for w in words) and (not who or who in by.lower())
+
+    out_inits = []
+    for i in index["initiatives"]:
+        hits = [m for m in i["members"] if ok(m["haystack"], m["owner"])]
+        own = ok(i["haystack"], i["owner"])
+        if own or hits:
+            out_inits.append({k: i[k] for k in ("name", "status", "owner", "created")} | {"members": hits})
+    records = [{k: r[k] for k in ("kind", "project", "ref", "title", "owner", "state", "initiative")}
+               for r in index["records"] if ok(r["haystack"], r["owner"])]
+    return {"initiatives": out_inits, "records": records}
