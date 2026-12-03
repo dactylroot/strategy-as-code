@@ -41,7 +41,7 @@ from typing import Callable
 from . import inbox as _inbox
 from . import manifest as _manifest
 from . import overview, program_drafts, scope
-from . import pullrequest
+from . import pullrequest, releases
 from .forge import get_forge
 from .manifest import MAX_DEPTH, ManifestError, walk
 from .models import BugCreate, BugSeverity, BugStatus, BugUpdate, FeatureStatus, NewFeature
@@ -143,11 +143,13 @@ Edit = tuple[str, Callable[[str], str], bool]   # (planning file, text transform
 
 
 def _apply(reg: Registry, key: str, edits: list[Edit], message: str | Callable[[], str],
-           actor: Actor, chart: bool):
-    """One commit that applies every edit to the planning files of project `key`."""
+           actor: Actor, chart: bool, post: Callable[[Path, object, dict[str, str]], None] | None = None):
+    """One commit that applies every edit to the planning files of project `key`. `post(checkout, spec, before)` runs after the edits, in the
+    same commit, with the text each edited file had before them."""
     spec = reg.get(key).spec
 
     def fn(checkout: Path) -> None:
+        before: dict[str, str] = {}
         for filename, text_fn, required in edits:
             target = checkout / spec.planning_file(filename)
             if not target.is_file():
@@ -155,9 +157,12 @@ def _apply(reg: Registry, key: str, edits: list[Edit], message: str | Callable[[
                     raise CliError(f"{key}: {spec.planning_file(filename)} does not exist")
                 continue
             original = target.read_text(encoding="utf-8")
+            before[filename] = original
             updated = text_fn(original)
             if updated != original:
                 target.write_text(updated, encoding="utf-8")
+        if post:
+            post(checkout, spec, before)
         if chart:
             _run_chart(checkout / spec.planning_dir)
 
@@ -194,6 +199,11 @@ def build_parser() -> argparse.ArgumentParser:
     s = feature.add_parser("status"); s.add_argument("wbs"); s.add_argument("status", choices=list(_FEATURE_STATUSES))
     s.add_argument("--uat-approved", action="store_true",
                    help="required for 'released': confirms a human signed off in UAT")
+    s.add_argument("--summary", help="released: what this feature means for users, one line (the changelog bullet; default: the feature name)")
+    s.add_argument("--headline", help="released: what changed for users that justifies a minor or major release (required when the release is one)")
+    s.add_argument("--minor", dest="tier", action="store_const", const="minor", help="released: make today's release at least a minor one")
+    s.add_argument("--major", dest="tier", action="store_const", const="major", help="released: make today's release a major one")
+    s.add_argument("--no-changelog", action="store_true", help="released: an internal change with nothing for users, so it adds no changelog entry and no version")
     fa = feature.add_parser("add", help="add a feature under a sub-area; the next WBS code is assigned")
     fa.add_argument("prefix", help="sub-area WBS prefix, e.g. 3.1"); fa.add_argument("name")
     fa.add_argument("--status", choices=["idea", "in-progress"], default="idea")
@@ -492,6 +502,7 @@ def run(args: argparse.Namespace) -> str:
     chart = args.chart
 
     notes: list[str] = []          # extra lines for the caller; refilled on every attempt
+    post = None                    # a hook run in the same commit after the edits (a release's ABOUT.MD entry)
     label = lambda: summary        # noqa: E731 - message is read after the edit has run
 
     if args.resource == "feature":
@@ -501,6 +512,22 @@ def run(args: argparse.Namespace) -> str:
             status = _FEATURE_STATUSES[args.status]
             edits = [("PRODUCT.MD", lambda t: product_parser.transform_feature_status(t, args.wbs, status), True)]
             summary = f"feature {args.wbs} -> {status.value}"
+            if status == FeatureStatus.released and not args.no_changelog:
+                def post(checkout: Path, spec, before: dict[str, str]) -> None:
+                    notes[:] = [n for n in notes if not n.startswith("release ")]
+                    about_path = checkout / spec.planning_file("ABOUT.MD")
+                    about_text = about_path.read_text(encoding="utf-8") if about_path.is_file() else ""
+                    try:
+                        result = releases.release_in_texts(
+                            before["PRODUCT.MD"], (checkout / spec.planning_file("PRODUCT.MD")).read_text(encoding="utf-8"), about_text, args.wbs,
+                            summary=args.summary, headline=args.headline, tier=args.tier)
+                    except releases.ReleaseError as e:
+                        raise CliError(str(e)) from None
+                    if result is None:
+                        return
+                    about_path.write_text(result.text, encoding="utf-8")
+                    done = f"; completes {', '.join(result.completes)}" if result.completes else ""
+                    notes.append(f"release {result.version} ({result.tier}{done}): ABOUT.MD changelog updated")
         elif args.action == "notes":
             edits = [("PRODUCT.MD", lambda t: product_parser.transform_feature_notes(t, args.wbs, args.text), True)]
             summary = f"feature {args.wbs} notes updated"
@@ -593,7 +620,7 @@ def run(args: argparse.Namespace) -> str:
             edits = [("BUGS.MD", lambda t: bugs_parser.transform_close_bug(t, args.id, args.resolved_in), True)]
             summary = f"bug {args.id} closed"
 
-    result = _apply(reg, key, edits, msg or label, actor, chart)
+    result = _apply(reg, key, edits, msg or label, actor, chart, post)
     where = f"{result.branch} @ {result.sha[:7]}" if result.changed else "no change"
     return "\n".join([f"{key}: {summary} ({where})", *[f"  note: {n}" for n in notes]])
 

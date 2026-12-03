@@ -9,6 +9,7 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 
+from . import releases
 from .models import FeatureStatus
 from .parsers import product as product_parser
 from .registry import Registry
@@ -20,6 +21,7 @@ class FeatureAction:
     status: FeatureStatus | None = None
     owner: str | None = None
     flagged: bool | None = None
+    headline: str | None = None     # a release that is minor or major needs what changed for users
 
     def is_empty(self) -> bool:
         return self.status is None and self.owner is None and self.flagged is None
@@ -85,10 +87,22 @@ def run(registry: Registry, targets: list[tuple[str, str]], action: FeatureActio
             if not target.is_file():
                 raise FileNotFoundError(f"{key}: PRODUCT.MD does not exist")
             original = text = target.read_text(encoding="utf-8")
+            about_target = checkout / spec.planning_dir / "ABOUT.MD"
+            about_original = about = about_target.read_text(encoding="utf-8") if about_target.is_file() else ""
             for wbs in codes:
+                before = text
                 text = action.apply(text, wbs)
+                if action.status == FeatureStatus.released:
+                    try:
+                        recorded = releases.release_in_texts(before, text, about, wbs, headline=action.headline)
+                    except releases.ReleaseError as e:
+                        raise ValueError(f"{wbs}: {e}") from None
+                    if recorded:
+                        about = recorded.text
             if text != original:
                 target.write_text(text, encoding="utf-8")
+            if about != about_original:
+                about_target.write_text(about, encoding="utf-8")
 
         message = lambda: f"UI: {', '.join(codes)} {action.describe()}"  # noqa: E731
         try:

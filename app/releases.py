@@ -1,0 +1,203 @@
+"""Versions follow from releasing features: the ABOUT.MD changelog is the ledger.
+
+Releasing a feature (status Released, the human UAT step) adds it to today's changelog entry in the project's ABOUT.MD, in the same planning
+commit as the status change. The entry's version is computed, never typed:
+
+  - the base is the newest entry before today's (no entry yet: the first release is 0.1.0);
+  - the tier of the day is the highest of: patch (RELEASE + 1), minor (an initiative tagged Minor was completed by a release today),
+    major (a Major initiative was completed), or a tier the caller asked for;
+  - every release on the same day lands in one entry, so releasing twenty rows is one bump, and a later release the same day can only raise
+    the tier (patch -> minor), never lower it.
+
+A minor or major release must say why in the entry's headline (what changed for users). The entry also records, in a comment, the initiatives it
+completed, so an initiative bumps the version once. A project with an in-progress entry (`## 0.5.0 (in progress)`) keeps that version and the
+release is added to it.
+
+The entry is user-facing text: its bullets are the summary given with the release (or the feature's name), under the feature's WBS sub-area.
+"""
+from __future__ import annotations
+
+import os
+import re
+from dataclasses import dataclass, field
+from datetime import date as _date
+
+from .models import AboutDoc, ChangelogEntry, FeatureStatus, ProductDoc
+from .parsers import about as about_parser
+from .parsers import product as product_parser
+
+TIER_RANK = {"patch": 0, "minor": 1, "major": 2}
+_DONE = (FeatureStatus.live, FeatureStatus.released)
+_COMPLETES = re.compile(r"<!--\s*completes:\s*(.*?)\s*-->", re.DOTALL)
+
+
+class ReleaseError(ValueError):
+    """The release cannot be recorded as asked (a minor or major release without a headline)."""
+
+
+@dataclass
+class ReleaseResult:
+    text: str                         # the new ABOUT.MD
+    version: str
+    tier: str                         # patch, minor or major
+    completes: list[str] = field(default_factory=list)    # initiatives this release completed
+    created: bool = True              # a new entry, rather than today's (or the in-progress one) extended
+
+
+def parse_version(version: str) -> tuple[int, int, int] | None:
+    m = re.match(r"^v?(\d+)\.(\d+)(?:\.(\d+))?", (version or "").strip())
+    return (int(m.group(1)), int(m.group(2)), int(m.group(3) or 0)) if m else None
+
+
+def bump(base: tuple[int, int, int] | None, tier: str) -> str:
+    if base is None:
+        return "0.1.0"
+    major, minor, release = base
+    if tier == "major":
+        return f"{major + 1}.0.0"
+    if tier == "minor":
+        return f"{major}.{minor + 1}.0"
+    return f"{major}.{minor}.{release + 1}"
+
+
+def tier_of(version: str, base: tuple[int, int, int] | None) -> str:
+    """Which tier turned `base` into `version`."""
+    now = parse_version(version)
+    if base is None or now is None:
+        return "minor" if base is None else "patch"
+    if now[0] > base[0]:
+        return "major"
+    if now[1] > base[1]:
+        return "minor"
+    return "patch"
+
+
+def _features(product: ProductDoc):
+    return {f.wbs: (f, sa, area) for area in product.wbs_areas for sa in area.sub_areas for f in sa.features}
+
+
+def completed_by(about: AboutDoc, product: ProductDoc, wbs: str) -> list[tuple[str, str]]:
+    """(name, tier) of the initiatives that list `wbs`, are now complete (every non-declined feature Live or Released) and that no changelog
+    entry has recorded as completed yet. A member in another project (`other:1.1.1`) is not known here, so its initiative is not complete."""
+    recorded = {name for entry in about.changelog for name in entry.completes}
+    features = _features(product)
+    out = []
+    for ini in about.initiatives:
+        if wbs not in ini.items or ini.name in recorded:
+            continue
+        active = [w for w in ini.items if not (w in features and features[w][0].status == FeatureStatus.declined)]
+        if active and all(w in features and features[w][0].status in _DONE for w in active):
+            out.append((ini.name, "major" if ini.kind == "major" else "minor"))
+    return out
+
+
+def _entry_date(entry: ChangelogEntry) -> str:
+    return entry.date or ""
+
+
+def _render(version: str, date: str, headline: str, completes: list[str], groups: list[tuple[str, list[str]]],
+            bug_fixes: list[str], in_progress: bool) -> str:
+    out = [f"## {version} ({'in progress' if in_progress else date})", ""]
+    if headline:
+        out += [headline, ""]
+    if completes:
+        out += [f"<!-- completes: {'; '.join(completes)} -->", ""]
+    for label, items in groups:
+        out += [f"**{label}**", ""] + [f"- {i}" for i in items] + [""]
+    if bug_fixes:
+        out += ["**Bug fixes**", ""] + [f"- {i}" for i in bug_fixes] + [""]
+    return "\n".join(out).rstrip("\n") + "\n"
+
+
+_HEADING = re.compile(r"^# Changelog[ \t]*$", re.MULTILINE)
+_H1 = re.compile(r"^# ", re.MULTILINE)
+_H2 = re.compile(r"^## ", re.MULTILINE)
+
+
+def _place(text: str, entry_text: str, replace_newest: bool) -> str:
+    """Put `entry_text` at the top of the changelog (or in place of its newest entry); create the `# Changelog` section when missing."""
+    m = _HEADING.search(text)
+    if not m:
+        sep = "" if not text or text.endswith("\n\n") else ("\n" if text.endswith("\n") else "\n\n")
+        return f"{text}{sep}# Changelog\n\n{entry_text}"
+    body_start = m.end()
+    nxt = _H1.search(text, body_start)
+    end = nxt.start() if nxt else len(text)
+    section = text[body_start:end]
+    starts = [h.start() for h in _H2.finditer(section)]
+    preamble = section[:starts[0]] if starts else section
+    blocks = [section[a:b].strip("\n") + "\n" for a, b in zip(starts, starts[1:] + [len(section)])]
+    if replace_newest and blocks:
+        blocks[0] = entry_text
+    else:
+        blocks.insert(0, entry_text)
+    pre = preamble.strip("\n")
+    new_section = "\n\n" + (pre + "\n\n" if pre else "") + "\n".join(blocks)
+    return text[:body_start] + new_section + ("\n" if nxt else "") + text[end:]
+
+
+def record_release(about_text: str, product: ProductDoc, wbs: str, *, today: str | None = None, summary: str | None = None,
+                   headline: str | None = None, tier: str | None = None) -> ReleaseResult:
+    """ABOUT.MD text with feature `wbs` (already Released in `product`) added to today's release entry.
+
+    `summary` is the user-facing sentence for the feature (default: its name); `headline` says what changed for users and is required when the
+    release is minor or major; `tier` raises the tier of the day (never lowers it)."""
+    today = today or os.environ.get("STRATEGY_TODAY") or _date.today().isoformat()
+    if tier is not None and tier not in TIER_RANK:
+        raise ReleaseError(f"unknown release tier {tier!r}: use patch, minor or major")
+    about = about_parser._parse_text(about_text)
+    known = _features(product)
+    if wbs not in known:
+        raise ReleaseError(f"feature {wbs} is not in the product")
+    feature, sub_area, _area = known[wbs]
+    label = f"{sub_area.wbs_prefix} {sub_area.title}".strip()
+    bullet = (summary or feature.name).strip()
+    completes = completed_by(about, product, wbs)
+
+    newest = about.changelog[0] if about.changelog else None
+    if newest is not None and newest.in_progress:
+        version, base, existing, in_progress, extends = newest.version, None, newest, True, True
+        tier_now = "patch"
+    else:
+        extends = newest is not None and _entry_date(newest) == today
+        existing = newest if extends else None
+        in_progress = False
+        prior = about.changelog[1:] if extends else about.changelog
+        base = parse_version(prior[0].version) if prior else None
+        tier_now = tier_of(existing.version, base) if existing else "patch"
+        version = ""
+
+    event_tier = "major" if any(t == "major" for _, t in completes) else "minor" if completes else "patch"
+    final = max([tier_now, event_tier, tier or "patch"], key=TIER_RANK.__getitem__)
+    if not in_progress:
+        version = bump(base, final)
+        if product.overall_completion_pct >= 1.0 and (base is None or base[0] < 1):
+            version, final = "1.0.0", "major"
+        elif base is None:
+            final = "minor"
+    final_headline = (headline or "").strip() or (existing.headline if existing else "")
+    if final in ("minor", "major") and not in_progress and base is not None and not final_headline:
+        why = f"completes the {', '.join(n for n, _ in completes)} initiative" if completes else f"was asked to be {final}"
+        raise ReleaseError(f"this release is {final} ({why}): say what changed for users with a headline (--headline \"...\")")
+
+    groups: list[tuple[str, list[str]]] = [(g.label, list(g.items)) for g in (existing.groups if existing else [])]
+    for name, items in groups:
+        if name == label:
+            if bullet not in items:
+                items.append(bullet)
+            break
+    else:
+        groups.append((label, [bullet]))
+    recorded = list(existing.completes) if existing else []
+    recorded += [n for n, _ in completes if n not in recorded]
+    entry_text = _render(version, today, final_headline, recorded, groups, list(existing.bug_fixes) if existing else [], in_progress)
+    return ReleaseResult(_place(about_text, entry_text, replace_newest=existing is not None), version, final,
+                         [n for n, _ in completes], created=existing is None)
+
+
+def release_in_texts(product_before: str, product_after: str, about_text: str, wbs: str, **kw) -> ReleaseResult | None:
+    """None when `wbs` was already Released before the change (nothing new to record), else the release for the PRODUCT.MD texts."""
+    before = _features(product_parser._parse_text(product_before)).get(wbs)
+    if before is not None and before[0].status == FeatureStatus.released:
+        return None
+    return record_release(about_text, product_parser._parse_text(product_after), wbs, **kw)

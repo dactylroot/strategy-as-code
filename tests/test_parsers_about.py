@@ -260,3 +260,14 @@ def test_parse_missing_file_is_empty(tmp_path):
     # A project with only PRODUCT.MD and BUGS.MD (Funnel) has no ABOUT.MD; its dashboard must still load.
     doc = parser.parse(tmp_path / "ABOUT.MD")
     assert doc.changelog == [] and doc.roadmap == []
+
+
+def test_an_entry_reads_its_date_headline_and_the_initiatives_it_completed():
+    text = ("# Changelog\n\n## 0.5.0 (2026-12-03)\n\nReports are now one click away.\n\n<!-- completes: Reporting Push; Other Push -->\n\n"
+            "**1.2 Reports**\n\n- Export\n\n## 0.4.0 (in progress)\n\n**1.1 Auth**\n\n- Login\n")
+    entries = parser._parse_text(text).changelog
+    assert (entries[0].version, entries[0].date, entries[0].in_progress) == ("0.5.0", "2026-12-03", False)
+    assert entries[0].headline == "Reports are now one click away."
+    assert entries[0].completes == ["Reporting Push", "Other Push"]
+    assert [(g.label, g.items) for g in entries[0].groups] == [("1.2 Reports", ["Export"])]
+    assert (entries[1].version, entries[1].date, entries[1].headline, entries[1].completes) == ("0.4.0", "", "", [])

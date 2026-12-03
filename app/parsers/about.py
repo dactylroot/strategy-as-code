@@ -31,7 +31,14 @@ def _parse_text(text: str) -> AboutDoc:
         version_header = em.group(1).strip()
         in_progress = "(in progress)" in version_header.lower()
         version = re.sub(r"\s*\(.*?\)", "", version_header).strip()
+        dm = re.search(r"\((\d{4}-\d{2}-\d{2})\)", version_header)
+        entry_date = dm.group(1) if dm else ""
         entry_body = em.group(2)
+        completes: list[str] = []
+        for cm in re.finditer(r"<!--\s*completes:\s*(.*?)\s*-->", entry_body, re.DOTALL):
+            completes += [n.strip() for n in cm.group(1).split(";") if n.strip()]
+        entry_body = re.sub(r"<!--.*?-->", "", entry_body, flags=re.DOTALL)
+        headline_lines: list[str] = []
 
         groups: list[ChangelogGroup] = []
         bug_fixes: list[str] = []
@@ -53,6 +60,8 @@ def _parse_text(text: str) -> AboutDoc:
                 current_items = []
             elif bullet_m and current_label is not None:
                 current_items.append(bullet_m.group(1).strip())
+            elif current_label is None and line.strip():
+                headline_lines.append(line.strip())
 
         # Flush last group
         if current_label is not None:
@@ -64,6 +73,9 @@ def _parse_text(text: str) -> AboutDoc:
         changelog.append(ChangelogEntry(
             version=version,
             in_progress=in_progress,
+            date=entry_date,
+            headline=" ".join(headline_lines),
+            completes=completes,
             groups=groups,
             bug_fixes=bug_fixes,
         ))
