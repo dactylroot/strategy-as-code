@@ -345,3 +345,22 @@ def test_a_recent_git_lock_is_left_alone(tmp_path, origin):
     fresh.write_text("")
     assert project._clear_stale_git_locks() == []
     assert fresh.exists()
+
+
+def test_a_clone_left_with_uncommitted_changes_still_syncs(tmp_path, origin):
+    """An interrupted write left a staged PRODUCT.MD in the managed clone, and the next sync's checkout of the planning
+    branch refused ("Your local changes ... would be overwritten") on every poll, for good. The clone is a cache: sync discards it."""
+    reg = make_registry(tmp_path, origin, mode="branch")
+    edit_file(reg, "demo", "PRODUCT.MD", live("1.1.1"), "planning edit")
+    project = reg.get("demo")
+    (project.path / "PRODUCT.MD").write_text("half a write\n", encoding="utf-8")
+    project.git("add", "PRODUCT.MD")
+    other = clone_of(tmp_path, origin)
+    _git(other, "checkout", "-q", "planning")
+    (other / "PRODUCT.MD").write_text(remote_file(origin, "planning").replace("Login", "Sign in"), encoding="utf-8")
+    _git(other, "commit", "-qam", "someone else edits the same file")
+    _git(other, "push", "-q", "origin", "planning")
+    with project.locked():
+        project.sync()
+    assert "Sign in" in (project.path / "PRODUCT.MD").read_text(encoding="utf-8")
+    assert project.git("status", "--porcelain") == ""

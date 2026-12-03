@@ -44,6 +44,38 @@ def _heal_unterminated(buf: list[str]) -> tuple[str, int]:
     return "<br>".join(buf) + " |", blanks
 
 
+_DATE_CELL = re.compile(r"\d{4}-\d{2}-\d{2}")
+_NAME_CELL = re.compile(r"[A-Z][\w'.-]*(?: [A-Z][\w'.-]*){0,3}")
+
+
+def _tail_ok(cells: list[str]) -> bool:
+    """Whether the cells after Notes read as Flag | Owner | UAT Confirmed | Created | Last Updated: a flag word, an email or a
+    name, Yes/No, and dates. Text from a note fails this, which is how a note that contains a raw "|" is told from a column."""
+    flag = cells[6].lower() if len(cells) > 6 else ""
+    owner = cells[7] if len(cells) > 7 else ""
+    uat = cells[8].lower() if len(cells) > 8 else ""
+    return (len(cells) <= 11
+            and flag in ("", "gap", "flagged", "true", "false", "yes", "no")
+            and (not owner or ("@" in owner and " " not in owner)
+                 or (" " not in owner and len(owner) <= 30 and not _DATE_CELL.fullmatch(owner) and not owner[0].isdigit())
+                 or bool(_NAME_CELL.fullmatch(owner.replace("&#124;", "").replace("  ", " ").strip())))
+            and uat in ("", "yes", "no", "true", "false")
+            and all(not c or _DATE_CELL.fullmatch(c) for c in cells[9:11]))
+
+
+def _fold_notes(cells: list[str]) -> list[str]:
+    """A raw "|" inside a note splits it into extra cells and shifts Owner and the columns after it, so a fragment of the note
+    read as the owner. When the trailing columns do not read as columns, join the fewest cells after Notes back into the note
+    (with " | ") until they do. A row that reads fine, or that cannot be made to, is left as it is."""
+    if len(cells) <= 6 or _tail_ok(cells):
+        return cells
+    for extra in range(1, len(cells) - 5):
+        merged = cells[:5] + [" | ".join(cells[5:6 + extra])] + cells[6 + extra:]
+        if _tail_ok(merged):
+            return merged
+    return cells
+
+
 def _parse_feature_rows(block: str) -> list[list[str]]:
     """Split a feature table block into rows. Normally one row is one
     physical line, but a note saved before newlines were escaped (see
@@ -60,7 +92,7 @@ def _parse_feature_rows(block: str) -> list[list[str]]:
     buf: list[str] | None = None
 
     def add(row_text: str) -> None:
-        rows.append([c.strip() for c in row_text.split("|")[1:-1]])
+        rows.append(_fold_notes([c.strip() for c in row_text.split("|")[1:-1]]))
 
     for raw_line in block.splitlines():
         line = raw_line.strip()

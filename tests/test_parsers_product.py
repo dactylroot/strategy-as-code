@@ -553,3 +553,43 @@ def test_declined_features_leave_every_progress_count():
     assert doc.total_features == 1 and doc.overall_completion_pct == 1.0
     assert doc.wbs_areas[0].sub_areas[0].completion_pct == 1.0
     assert doc.all_features[1].stage == "Declined"
+
+
+# ── a raw "|" inside a note must not shift Owner and the columns after it ──
+
+_PIPE_TABLE = """## Features
+
+### 1. Core
+
+#### 1.1 Pay
+
+| WBS | Feature | Status | Value | Effort | Notes |
+| --- | ------- | ------ | ----- | ------ | ----- |
+| 1.1.1 | Plain | Live | 1 | 1 | Nothing odd | | ana@trace3.com | Yes | 2026-11-01 | 2026-11-02 |
+| 1.1.2 | Piped | Idea | | | Reads `a | b` and `GET /x | y` in the note | | sean@trace3.com | | 2026-11-03 | 2026-11-04 |
+| 1.1.3 | Piped no tail | Idea | | | Choose one | two | three |
+| 1.1.4 | Named owner | Idea | | | Short | | Cory Root | | | |
+| 1.1.5 | Lowercase handle | Idea | | | Short | | bob | | | |
+"""
+
+
+def _features(text):
+    doc = parser._parse_text("# P\n\n" + text)
+    return {f.wbs: f for f in doc.all_features}
+
+
+def test_a_note_with_a_raw_pipe_keeps_its_owner_and_dates():
+    f = _features(_PIPE_TABLE)
+    assert f["1.1.2"].notes == "Reads `a | b` and `GET /x | y` in the note"
+    assert (f["1.1.2"].owner, f["1.1.2"].created_at, f["1.1.2"].last_updated) == ("sean@trace3.com", "2026-11-03", "2026-11-04")
+    assert f["1.1.1"].owner == "ana@trace3.com" and f["1.1.1"].uat_confirmed
+
+
+def test_a_piped_note_with_no_trailing_columns_is_not_read_as_an_owner():
+    f = _features(_PIPE_TABLE)
+    assert f["1.1.3"].owner is None and f["1.1.3"].notes == "Choose one | two | three"
+
+
+def test_names_and_handles_are_still_owners():
+    f = _features(_PIPE_TABLE)
+    assert f["1.1.4"].owner == "Cory Root" and f["1.1.5"].owner == "bob"

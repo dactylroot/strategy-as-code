@@ -91,7 +91,7 @@
     .prog a { color:var(--link); }
     .prog .psearch { display:flex; flex-wrap:wrap; gap:8px 12px; align-items:center; margin:0 0 10px; }
     .prog .psearch input[type=search] { flex:1 1 18rem; font:inherit; padding:6px 10px; border:1px solid var(--line); border-radius:4px; background:var(--color-bg-card); color:inherit; }
-    .prog .psearch select { font:inherit; padding:6px 8px; border:1px solid var(--line); border-radius:4px; background:var(--color-bg-card); color:inherit; max-width:20rem; }
+    .prog .psearch input[type=text] { flex:0 1 16rem; font:inherit; padding:6px 10px; border:1px solid var(--line); border-radius:4px; background:var(--color-bg-card); color:inherit; }
     .prog .ini-body li.hit { background:var(--color-amber-bg); border-radius:3px; }
     .prog .ini-body li.dim { opacity:.5; }
     .prog .ps-list { list-style:none; margin:0; padding:0; border:1px solid var(--line); border-radius:var(--radius); background:var(--color-bg-card); }
@@ -333,7 +333,8 @@
   <h2 class="sec">Program initiatives</h2>
   <div class="psearch" role="search">
     <input type="search" id="ps-q" placeholder="Search initiatives, features, bugs, inbox" aria-label="Search initiatives, features, bugs and inbox" autocomplete="off">
-    <select id="ps-owner" aria-label="Submitted by"><option value="">Anyone</option>{% for o in search.owners %}<option value="{{ o }}">{{ o }}</option>{% endfor %}</select>
+    <input type="text" id="ps-owner" list="ps-owners" placeholder="Submitted by" aria-label="Submitted by" autocomplete="off">
+    <datalist id="ps-owners">{% for o in search.owners %}<option value="{{ o }}"{% if '@' in o %} label="{{ o.split('@')[0].replace('.', ' ').replace('_', ' ').title() }}"{% endif %}></option>{% endfor %}</datalist>
     <span class="muted" id="ps-count" role="status"></span>
   </div>
   <div class="tools">
@@ -374,7 +375,7 @@
         }
         function plural(n, pair) { return n + ' ' + pair[n === 1 ? 0 : 1]; }
         function apply() {
-          var ws = qBox.value.toLowerCase().split(/\s+/).filter(Boolean), who = whoBox.value.toLowerCase(), active = ws.length > 0 || !!who;
+          var ws = qBox.value.toLowerCase().split(/\s+/).filter(Boolean), who = whoBox.value.trim().toLowerCase(), active = ws.length > 0 || !!who;
           var doneShown = !!td && td.getAttribute('aria-expanded') === 'true', shown = 0;
           document.querySelectorAll('.prog .inis details.ini').forEach(function (d) {
             var i = byName[d.dataset.ini], hits = [];
@@ -417,18 +418,15 @@
           try {
             var u = new URL(location.href); u.searchParams.delete('q'); u.searchParams.delete('owner');
             if (qBox.value.trim()) u.searchParams.set('q', qBox.value.trim());
-            if (whoBox.value) u.searchParams.set('owner', whoBox.value);
+            if (whoBox.value.trim()) u.searchParams.set('owner', whoBox.value.trim());
             history.replaceState(null, '', u);
           } catch (e) {}
         }
         var qs = new URLSearchParams(location.search);
         qBox.value = qs.get('q') || '';
         var wanted = qs.get('owner') || '';
-        if (wanted && !Array.prototype.some.call(whoBox.options, function (o) { return o.value === wanted; })) {
-          var extra = document.createElement('option'); extra.value = extra.textContent = wanted; whoBox.appendChild(extra);
-        }
         whoBox.value = wanted;
-        qBox.addEventListener('input', apply); whoBox.addEventListener('change', apply);
+        qBox.addEventListener('input', apply); whoBox.addEventListener('input', apply);
         window.programSearchApply = apply;
         apply();
       })();

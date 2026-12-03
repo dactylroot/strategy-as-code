@@ -165,3 +165,9 @@ def test_a_created_initiative_records_its_author_and_the_page_and_api_search_it(
     r = client.patch("/api/program/initiatives/Search Overhaul", json={"owner": "sean.nilsen@trace3.com"}, headers=H)
     assert r.status_code == 200
     assert [i["owner"] for i in client.get("/api/program/initiatives?owner=sean").json()["initiatives"]] == ["sean.nilsen@trace3.com"]
+
+
+def test_the_owner_filter_is_a_text_box_with_suggestions_not_a_dropdown(client, prog):
+    page = client.get("/p").text
+    assert '<input type="text" id="ps-owner" list="ps-owners"' in page and 'id="ps-owner"><option' not in page
+    assert '<select id="ps-owner"' not in page and '<datalist id="ps-owners">' in page

@@ -196,7 +196,7 @@ class Project:
         base = self.default_branch()
         target = self.target_branch or base
         source = f"origin/{target}" if self._remote_has(target) else f"origin/{base}"
-        self.git("checkout", "-q", "-B", target, source)
+        self.git("checkout", "-q", "-f", "-B", target, source)   # -f: a half-finished write left in this cache must not block the checkout
         self.git("reset", "-q", "--hard", source)
         self.git("clean", "-qfd")
         if target != base and self._remote_has(base):
