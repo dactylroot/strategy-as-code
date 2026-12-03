@@ -8,6 +8,7 @@ by the CLI and tests without importing config.
 from __future__ import annotations
 import re
 from dataclasses import dataclass, replace
+from datetime import datetime, timezone
 from pathlib import Path
 
 MODES = ("direct", "branch")
@@ -31,6 +32,8 @@ class ProgramInitiative:
     goal: str = ""                             # `Goal:` line
     success: str = ""                          # `Success:` line
     asks: tuple[tuple[str, str], ...] = ()     # `Ask <project>: hint` lines: (project, hint) each project is asked to plan
+    owner: str = ""                            # `Owner:` line: the author's email, set when the initiative is created
+    created: str = ""                          # `Created:` line: ISO date, stamped once and never changed
 
 
 def normalize_name(name: str) -> str:
@@ -232,7 +235,7 @@ def load_manifest(path: Path) -> list[ProjectSpec]:
     return parse_manifest(path.read_text(encoding="utf-8"), path.parent)
 
 
-_FIELD_RE = re.compile(r"^(aliases|not|goal|success)\s*:\s*(.*)$", re.IGNORECASE)
+_FIELD_RE = re.compile(r"^(aliases|not|goal|success|owner|created)\s*:\s*(.*)$", re.IGNORECASE)
 _ASK_RE = re.compile(r"^ask\s+([a-z0-9][a-z0-9._-]*)\s*:\s*(.*)$", re.IGNORECASE)
 _TAG_RE = re.compile(r"^(.+?)\s*\(([^()]*)\)$")
 
@@ -277,7 +280,7 @@ def parse_initiatives(text: str, known_projects: set[str] | None = None) -> list
     aliases: list[str] = []
     excludes: list[str] = []
     asks: list[tuple[str, str]] = []
-    texts = {"goal": "", "success": ""}
+    texts = {"goal": "", "success": "", "owner": "", "created": ""}
 
     def check(proj: str) -> None:
         if known_projects is not None and proj not in known_projects:
@@ -286,7 +289,7 @@ def parse_initiatives(text: str, known_projects: set[str] | None = None) -> list
     def flush() -> None:
         if name is not None:
             out.append(ProgramInitiative(name, kind, tuple(members), tuple(aliases), tuple(excludes), draft,
-                                         texts["goal"], texts["success"], tuple(asks)))
+                                         texts["goal"], texts["success"], tuple(asks), texts["owner"], texts["created"]))
 
     for l in lines[start + 1:]:
         if l.startswith("## "):
@@ -295,7 +298,7 @@ def parse_initiatives(text: str, known_projects: set[str] | None = None) -> list
         if h:
             flush()
             name, kind, draft = parse_heading(h.group(1))
-            members, aliases, excludes, asks, texts = [], [], [], [], {"goal": "", "success": ""}
+            members, aliases, excludes, asks, texts = [], [], [], [], {"goal": "", "success": "", "owner": "", "created": ""}
             continue
         if name is None:
             continue
@@ -339,7 +342,7 @@ def load_initiatives(path: Path, known_projects: set[str] | None = None) -> list
 _HEAD_LINE_RE = re.compile(r"^###\s+(.+?)\s*$")
 _WBS_RE = re.compile(r"\d+(?:\.\d+)*")
 _KEY_RE = re.compile(r"[a-z0-9][a-z0-9._-]*")
-_FIELD_ORDER = ("goal", "success", "aliases", "not", "ask")
+_FIELD_ORDER = ("owner", "created", "goal", "success", "aliases", "not", "ask")
 
 
 def _masked(text: str) -> list[str]:
@@ -420,7 +423,8 @@ def _check_asks(asks) -> list[tuple[str, str]]:
     return list(out.items())
 
 
-def _field_lines(goal=None, success=None, aliases=None, excludes=None, asks=None) -> dict[str, list[str]]:
+def _field_lines(goal=None, success=None, aliases=None, excludes=None, asks=None, owner=None,
+                 created=None) -> dict[str, list[str]]:
     """The manifest lines for each field that was given (None = not given); an empty value gives no line."""
     out: dict[str, list[str]] = {}
     if goal is not None:
@@ -429,6 +433,14 @@ def _field_lines(goal=None, success=None, aliases=None, excludes=None, asks=None
     if success is not None:
         v = _check_text(success, "success criteria")
         out["success"] = [f"Success: {v}"] if v else []
+    if owner is not None:
+        o = _check_text(owner, "owner")
+        out["owner"] = [f"Owner: {o}"] if o else []
+    if created is not None:
+        c = _check_text(created, "created date")
+        if c and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", c):
+            raise ManifestError(f"invalid created date: {c!r}")
+        out["created"] = [f"Created: {c}"] if c else []
     if aliases is not None:
         v = _check_list(aliases, "alias")
         out["aliases"] = ["Aliases: " + ", ".join(v)] if v else []
@@ -453,10 +465,14 @@ def _line_field(masked_line: str) -> str | None:
 
 
 def transform_add_initiative(text: str, name: str, kind: str = "minor", members=(), aliases=(), excludes=(),
-                             draft: bool = False, goal: str = "", success: str = "", asks=()) -> str:
+                             draft: bool = False, goal: str = "", success: str = "", asks=(), owner: str = "",
+                             created: str | None = None) -> str:
+    """`owner` marks the author; an authored initiative is stamped `Created:` (today unless given), once."""
     name, kind = _check_name(name), _check_kind(kind)
     members = _check_members(members)
-    fields = _field_lines(goal, success, aliases, excludes, asks)
+    if owner and not created:
+        created = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    fields = _field_lines(goal, success, aliases, excludes, asks, owner, created)
     lines, masked = text.split("\n"), _masked(text)
     if _find(masked, name):
         raise ManifestError(f"initiative {name!r} already exists")
@@ -480,9 +496,11 @@ def transform_add_initiative(text: str, name: str, kind: str = "minor", members=
 
 def transform_update_initiative(text: str, name: str, kind: str | None = None, members=None, aliases=None,
                                 excludes=None, draft: bool | None = None, goal: str | None = None,
-                                success: str | None = None, asks=None) -> str:
+                                success: str | None = None, asks=None, owner: str | None = None,
+                                created: str | None = None) -> str:
     """Change the given parts of an initiative; None leaves a part as it is. Lines the app does not
-    own (a description under the heading, comments) stay where they are."""
+    own (a description under the heading, comments) stay where they are. `created` is only written
+    when the initiative has none yet (the backfill); a stamped date is never changed."""
     lines, masked = text.split("\n"), _masked(text)
     hit = _find(masked, name)
     if hit is None:
@@ -492,7 +510,9 @@ def transform_update_initiative(text: str, name: str, kind: str | None = None, m
     if kind is not None or draft is not None:
         _, kind0, draft0 = parse_heading(_HEAD_LINE_RE.match(mblock[0]).group(1))
         block[0] = _heading(current, _check_kind(kind) if kind is not None else kind0, draft0 if draft is None else draft)
-    changed = _field_lines(goal, success, aliases, excludes, asks)
+    if created is not None and any(_line_field(l) == "created" for l in mblock[1:]):
+        created = None
+    changed = _field_lines(goal, success, aliases, excludes, asks, owner, created)
     if changed:
         keep = [i for i in range(len(block)) if i == 0 or _line_field(mblock[i]) not in changed]
         block, mblock = [block[i] for i in keep], [mblock[i] for i in keep]

@@ -58,7 +58,8 @@ def test_a_draft_is_written_to_the_manifest_and_listed_with_its_asks(client, pro
     r = client.post("/api/program/initiatives", json=DRAFT, headers=H)
     assert r.status_code == 201 and r.json()["versioned"], r.text
     text = show(o["manifest"], "PROGRAM.MD")
-    assert "### Search Overhaul (Major, Draft)\nGoal: Find things.\nSuccess: Under 300 ms\nAsk beta: Results page\nAsk alpha: Index API" in text
+    assert "### Search Overhaul (Major, Draft)\nOwner: planner@example.com\nCreated: " in text
+    assert "\nGoal: Find things.\nSuccess: Under 300 ms\nAsk beta: Results page\nAsk alpha: Index API" in text
     assert "| alpha |" in text and "| beta |" in text
     assert run_git(o["manifest"], ["log", "-1", "--format=%ae", "main"]) == "planner@example.com"
     d = initiative(client)
