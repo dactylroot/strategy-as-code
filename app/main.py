@@ -177,7 +177,8 @@ async def _limited_request(request: Request, call_next, scoped):
 async def require_auth(request: Request, call_next):
     if hub_identity.enabled() and request.url.path not in _PUBLIC:
         m = _SCOPE_RE.match(request.url.path)   # the project the request is for, asked of the hub
-        verdict = await hub_identity.lookup(request.headers.get("cookie"), m.group(1) if m else None)
+        verdict = await hub_identity.lookup(request.headers.get("cookie"), m.group(1) if m else None,
+                                            request.headers.get("x-view-as"))
         if verdict.status == 401:
             login_url = settings.host_login_url or full("/login")
             return RedirectResponse(url=f"{login_url}?next={request.url.path}", status_code=303)
@@ -185,6 +186,8 @@ async def require_auth(request: Request, call_next):
             return _plain(verdict.status, "You do not have access to Program Strategy." if verdict.status == 403
                           else "Sign-in service unavailable. Try again shortly.", back=_no_access_link(request.url.path))
         request.state.identity = verdict.identity
+        if verdict.identity.view_only and hub_identity.is_write(request.method, request.url.path):
+            return JSONResponse({"detail": "Viewing as someone: nothing can be changed."}, status_code=403)
         if hub_identity.is_limited(verdict.identity):
             return await _limited_request(request, call_next, m)
         if hub_identity.is_write(request.method, request.url.path) and not hub_identity.may_write(verdict.identity):

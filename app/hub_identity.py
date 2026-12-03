@@ -53,13 +53,14 @@ REPORTER_ROUTES = (
 )
 _ROUTES = {"contributor": CONTRIBUTOR_ROUTES, "reporter": REPORTER_ROUTES}
 
-_cache: dict[tuple[str, str | None], tuple[float, "Verdict"]] = {}
+_cache: dict[tuple[str, str | None, str | None], tuple[float, "Verdict"]] = {}
 
 
 @dataclass(frozen=True)
 class Identity:
     email: str
     role: str
+    view_only: bool = False         # a hub administrator viewing as this person (View As): reads only, nothing may change
 
     @property
     def name(self) -> str:
@@ -111,12 +112,13 @@ def is_write(method: str, path: str) -> bool:
     return tail not in _READ_ONLY_POSTS
 
 
-def _auth_url(project: str | None) -> str:
+def _auth_url(project: str | None, view_as: str | None = None) -> str:
     """The hub's auth URL, asking about one project when the request is for one: the hub answers `contributor`
-    for a Power User of that project's app only."""
-    if not project:
+    for a Power User of that project's app only. With `view_as` the hub answers for that person, to a hub administrator."""
+    query = {k: v for k, v in (("project", project), ("as", view_as)) if v}
+    if not query:
         return settings.hub_auth_url
-    return settings.hub_auth_url + ("&" if "?" in settings.hub_auth_url else "?") + urlencode({"project": project})
+    return settings.hub_auth_url + ("&" if "?" in settings.hub_auth_url else "?") + urlencode(query)
 
 
 def _origin(url: str) -> str:
@@ -153,23 +155,31 @@ def refuse_cross_site_writes(request: Request) -> None:
     raise HTTPException(status_code=403, detail="Cross-site requests are not accepted.")
 
 
-async def lookup(cookie_header: str | None, project: str | None = None) -> Verdict:
+async def lookup(cookie_header: str | None, project: str | None = None, view_as: str | None = None) -> Verdict:
+    """The hub's verdict on this cookie. `view_as` (the X-View-As header) is a hub administrator viewing as that person: the
+    answer is theirs and carries `view_only`. A hub that does not mark the answer view only (one that predates View As would
+    answer with the administrator's own identity) is refused, so a viewed session can never be taken for a real one."""
     if not cookie_header:
         return Verdict(401)
+    view_as = view_as.strip().lower() if view_as else None
     now = time.monotonic()
-    cache_key = (cookie_header, project)
+    cache_key = (cookie_header, project, view_as)
     hit = _cache.get(cache_key)
     if hit and now - hit[0] < CACHE_SECONDS:
         return hit[1]
     try:
         async with httpx.AsyncClient(timeout=2.0) as client:
-            resp = await client.get(_auth_url(project), headers={"cookie": cookie_header})
+            resp = await client.get(_auth_url(project, view_as), headers={"cookie": cookie_header})
     except httpx.HTTPError:
         return Verdict(503)               # fail closed, and do not cache an outage
     if resp.status_code == 200:
         email = resp.headers.get("X-User-Email", "").strip().lower()
         role = resp.headers.get("X-App-Role", "").strip().lower()
-        verdict = Verdict(200, Identity(email, role)) if email and role in ROLES else Verdict(403)
+        view_only = resp.headers.get("X-View-Only", "").strip() == "1"
+        if view_as and not (view_only and email == view_as):
+            verdict = Verdict(403)
+        else:
+            verdict = Verdict(200, Identity(email, role, view_only)) if email and role in ROLES else Verdict(403)
     elif resp.status_code in (401, 403):
         verdict = Verdict(resp.status_code)
     else:
