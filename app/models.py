@@ -188,6 +188,9 @@ class ChangelogGroup(BaseModel):
 class ChangelogEntry(BaseModel):
     version: str
     in_progress: bool = False
+    date: str = ""                  # the (YYYY-MM-DD) in the heading; empty for an in-progress entry
+    headline: str = ""              # what changed for users: the prose before the first group; a minor or major release carries one
+    completes: list[str] = []       # initiatives this release completed (recorded in a comment, so each bumps the version once)
     groups: list[ChangelogGroup] = []
     bug_fixes: list[str] = []
 
@@ -295,6 +298,11 @@ class FeatureUpdate(BaseModel):
     flagged: bool | None = None
     owner: str | None = None
     uat_confirmed: bool | None = None
+    # With status Released: the changelog entry this release adds to ABOUT.MD (see app/releases.py)
+    release_summary: str | None = None       # what the feature means for users (default: its name)
+    release_headline: str | None = None      # what changed for users: required when the release is minor or major
+    release_tier: Literal["minor", "major"] | None = None
+    no_changelog: bool = False               # an internal change: no entry, no version
 
 
 class ProgramTarget(BaseModel):
@@ -307,6 +315,7 @@ class ProgramFeatureAction(BaseModel):
     status: FeatureStatus | None = None
     owner: str | None = None
     flagged: bool | None = None
+    release_headline: str | None = None      # with status Released: what changed for users (a minor or major release needs one)
 
 
 class NewFeature(BaseModel):

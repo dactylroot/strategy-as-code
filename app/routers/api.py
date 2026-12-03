@@ -13,6 +13,7 @@ from pydantic import BaseModel
 from ..config import settings
 from ..manifest import normalize_name
 from .. import hub_identity
+from .. import releases
 from .. import session_store
 from ..models import (
     FeatureUpdate, NewFeature, RoadmapUpdate, RoadmapFeaturesUpdate,
@@ -107,16 +108,38 @@ def patch_feature(wbs: str, body: FeatureUpdate, request: Request):
             text = product_parser.transform_feature_uat(text, wbs, body.uat_confirmed)
         return text
 
+    releasing = body.status == FeatureStatus.released and not body.no_changelog
+
+    def _release(before: str, after: str, about: str):
+        """The ABOUT.MD with this release recorded (None: nothing to record). Raises before anything is written."""
+        try:
+            return releases.release_in_texts(before, after, about, wbs, summary=body.release_summary,
+                                             headline=body.release_headline, tier=body.release_tier)
+        except releases.ReleaseError as e:
+            raise HTTPException(status_code=422, detail=str(e))
+
     try:
         if s:
-            text = _apply(s.get_file("PRODUCT.MD"))
+            before = s.get_file("PRODUCT.MD")
+            text = _apply(before)
+            released = _release(before, text, s.get_file("ABOUT.MD")) if releasing else None
             s.set_file("PRODUCT.MD", text)
             updated = {"product_md": text}
+            if released:
+                s.set_file("ABOUT.MD", released.text)
+                updated["about_md"] = released.text
         else:
             lock = product_parser._lock_for(settings.product_md)
             with lock:
-                text = _apply(settings.product_md.read_text(encoding="utf-8"))
+                before = settings.product_md.read_text(encoding="utf-8")
+                text = _apply(before)
+                released = None
+                if releasing:
+                    about_path = settings.about_md
+                    released = _release(before, text, about_path.read_text(encoding="utf-8") if about_path.is_file() else "")
                 product_parser._atomic_write(settings.product_md, text)
+                if released:
+                    product_parser._atomic_write(settings.about_md, released.text)
             updated = {}
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
@@ -926,7 +949,7 @@ async def program_feature_action(body: ProgramFeatureAction, request: Request):
     registry = _scope.get_registry()
     if registry is None or _scope.scope_key():
         raise HTTPException(status_code=404, detail="Program actions are only available on the program.")
-    action = program_actions.FeatureAction(body.status, body.owner, body.flagged)
+    action = program_actions.FeatureAction(body.status, body.owner, body.flagged, body.release_headline)
     if action.is_empty() or not body.targets:
         raise HTTPException(status_code=400, detail="Choose features and a change to make.")
     if body.owner is not None and ("|" in body.owner or len(body.owner.splitlines()) > 1):

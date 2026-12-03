@@ -67,7 +67,7 @@ The `program-strategy` skill teaches Claude Code to manage your product document
 
 - Capturing ideas to a WBS area and scoring them by Value and Effort
 - Moving features through Idea, In-Progress, Live, and Released
-- Grouping features into Major/Minor Initiatives that drive version bumps
+- Grouping features into Major/Minor Initiatives; completing one makes a minor or major release
 - Tracking bugs from Open through Resolved to Closed
 - Drafting changelog entries and regenerating the WBS chart
 

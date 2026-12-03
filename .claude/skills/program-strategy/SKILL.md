@@ -90,6 +90,9 @@ How a status, notes, score or bug change reaches the markdown files depends on w
 S=<skill-dir>/scripts/strategy
 
 $S feature status 3.1.1 live            # idea | in-progress | live  (never 'released' from a code change)
+$S feature status 3.1.1 released --uat-approved --summary "What users get"   # the human UAT step; records the release in ABOUT.MD (see Versioning)
+$S feature status 3.1.1 released --uat-approved --headline "What changed for users"   # needed when the release is minor or major (an initiative completes, or --minor / --major)
+$S feature status 3.1.1 released --uat-approved --no-changelog   # an internal change: no changelog entry, no version
 $S feature notes  3.1.1 "Does X now"
 $S feature score  3.1.1 8 3             # value [effort]
 $S feature score  3.1.1 ""              # clear the value (and effort); "-" also clears a column
@@ -240,11 +243,18 @@ You only need as many trailing columns as you're using - a row can stop right af
 
 User-facing changelog and high-level roadmap. Should be plaintext and friendly for embedding in the application "About" page.
 
-**Versioning scheme: MAJOR.MINOR.RELEASE**
-- Work is grouped into named **Initiatives**, each tagged Major or Minor. When every feature in an Initiative reaches Live/Released, that Initiative "completes" and drives the next release's version bump - Major initiatives bump MAJOR, Minor initiatives bump MINOR. If multiple Initiatives complete before the next release, the highest tier wins.
-- RELEASE increments for builds and bug fixes when no Initiative completes (e.g. hotfixes after 0.2.0 ships become 0.2.1, 0.2.2).
-- MAJOR also becomes 1.0.0 once all product scope is complete, regardless of Initiative tags.
-- Version numbers are assigned at release time - do not pre-assign them to Initiatives, since they may complete out of order.
+**Versioning scheme: MAJOR.MINOR.RELEASE, recorded when a feature is released**
+
+The changelog is the ledger. Releasing a feature (`Released`, the human UAT step, from the CLI or the web UI) adds it to today's changelog entry in ABOUT.MD in the same commit as the status change; nobody runs a separate release step, and the apps' own repositories and workflows are not involved.
+
+- The entry's version is computed. The base is the newest earlier entry (the first release of a project is `0.1.0`). A release is a **patch** (RELEASE + 1) unless it completes an initiative: completing a Minor initiative bumps MINOR (RELEASE back to 0), a Major one bumps MAJOR; `--minor` / `--major` ask for a higher tier for the day. The highest tier of the day wins.
+- Every release on the same day lands in one entry, so releasing twenty rows is one bump. A later release the same day can raise the tier (patch to minor) and never lowers it; a new day starts a new entry from the previous version.
+- An initiative bumps the version once: the entry records the initiatives it completed (`<!-- completes: Name -->`). Initiatives complete when every non-declined member is Live or Released; a member in another project (`project:1.2.3`) is not known here, so it keeps its initiative open.
+- **A minor or major release must say why.** Give `--headline "..."` (the web API's `release_headline`): one or two sentences, in the words of a user of the product, about what changed for them. The command refuses without it and commits nothing. A patch needs no headline.
+- Each feature is a bullet under its WBS sub-area label in the entry (`**3.1 Course views**`): `--summary "..."` is the user-facing sentence (default: the feature's name), so write it for users, not developers.
+- `--no-changelog` releases a row with nothing for users (an internal change); it adds no entry and no version.
+- Releasing a row that is already Released records nothing more. An open entry headed `## 0.6.0 (in progress)` keeps its version and takes the release. All product scope complete is 1.0.0.
+- Do not pre-assign version numbers to initiatives or edit versions by hand; the entry is rewritten from its parts on each release the same day, so keep hand edits to the bug-fix list.
 
 **Changelog format:** One entry per version. Group changes under their WBS sub-area label (e.g. `**1.2 Self-Service Mapping UX**`). Bug fixes get their own unlabeled section. Most recent version first.
 

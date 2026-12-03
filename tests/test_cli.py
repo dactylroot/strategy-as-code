@@ -438,3 +438,70 @@ def test_feature_initiative_unknown_feature_or_membership(manifest, origin, caps
     assert main(base + ["feature", "initiative", "1.2.1", "Auth Push", "--remove"]) == 1
     assert main(base + ["feature", "initiative", "1.2.1", "Nope", "--remove"]) == 1
     assert run_git(origin, ["rev-parse", "main"]) == before
+
+
+def _edit_remote(origin, tmp_path, name, fn):
+    work = tmp_path / f"edit-{name}"
+    run_git(None, ["clone", "-q", str(origin), str(work)])
+    path = work / "plan" / name
+    path.write_text(fn(path.read_text()))
+    _git(work, "add", "-A")
+    _git(work, "commit", "-qm", f"edit {name}")
+    _git(work, "push", "-q", "origin", "main")
+
+
+def test_releasing_a_feature_records_the_version_in_the_same_commit(manifest, origin, capsys, monkeypatch):
+    monkeypatch.setenv("STRATEGY_TODAY", "2026-12-03")
+    assert main(["--manifest", str(manifest), "feature", "status", "1.1.1", "released", "--uat-approved",
+                 "--summary", "Sign in with your work account"]) == 0
+    out = capsys.readouterr().out
+    assert "release 0.1.0 (minor): ABOUT.MD changelog updated" in out
+    about = remote(origin, "ABOUT.MD")
+    assert "## 0.1.0 (2026-12-03)" in about and "**1.1 Auth**\n\n- Sign in with your work account" in about
+    assert "| 1.1.1 | Login | Released |" in remote(origin, "PRODUCT.MD")
+    assert run_git(origin, ["show", "--stat", "--format=%s", "main"]).count("ABOUT.MD") == 1       # one commit holds both files
+    assert run_git(origin, ["log", "-1", "--format=%s", "main"]) == "feature 1.1.1 -> Released"
+
+
+def test_a_second_release_the_same_day_joins_the_entry(manifest, origin, capsys, monkeypatch):
+    monkeypatch.setenv("STRATEGY_TODAY", "2026-12-03")
+    for wbs in ("1.1.1", "1.1.2"):
+        assert main(["--manifest", str(manifest), "feature", "status", wbs, "released", "--uat-approved"]) == 0
+    about = remote(origin, "ABOUT.MD")
+    assert about.count("## 0.1.0") == 1 and "- Login" in about and "- Logout" in about
+
+
+def test_a_release_that_completes_an_initiative_needs_a_headline(manifest, origin, tmp_path, capsys, monkeypatch):
+    monkeypatch.setenv("STRATEGY_TODAY", "2026-12-03")
+    _edit_remote(origin, tmp_path, "ABOUT.MD", lambda t: t.replace("# Changelog\n", "# Changelog\n\n## 0.4.96 (2026-11-21)\n\n**Bug fixes**\n\n- x\n", 1)
+                 .replace("### Auth Push (Major)", "### Auth Push (Minor)").replace("- other:1.1.1\n", ""))
+    _edit_remote(origin, tmp_path, "PRODUCT.MD", lambda t: t.replace("| 1.1.2 | Logout | Idea", "| 1.1.2 | Logout | Live"))
+    before = run_git(origin, ["rev-parse", "main"])
+    assert main(["--manifest", str(manifest), "feature", "status", "1.1.1", "released", "--uat-approved"]) == 1
+    assert "--headline" in capsys.readouterr().err
+    assert run_git(origin, ["rev-parse", "main"]) == before            # nothing was committed
+    assert main(["--manifest", str(manifest), "feature", "status", "1.1.1", "released", "--uat-approved",
+                 "--headline", "Signing in and out now work together."]) == 0
+    assert "release 0.5.0 (minor; completes Auth Push)" in capsys.readouterr().out
+    about = remote(origin, "ABOUT.MD")
+    assert "## 0.5.0 (2026-12-03)\n\nSigning in and out now work together." in about and "<!-- completes: Auth Push -->" in about
+
+
+def test_no_changelog_marks_an_internal_release_with_no_version(manifest, origin, capsys):
+    assert main(["--manifest", str(manifest), "feature", "status", "1.1.1", "released", "--uat-approved", "--no-changelog"]) == 0
+    assert "release" not in capsys.readouterr().out
+    assert remote(origin, "ABOUT.MD").strip() == ABOUT.strip()
+    assert "| 1.1.1 | Login | Released |" in remote(origin, "PRODUCT.MD")
+
+
+def test_releasing_a_row_that_is_already_released_records_nothing_more(manifest, origin, capsys, monkeypatch):
+    monkeypatch.setenv("STRATEGY_TODAY", "2026-12-03")
+    assert main(["--manifest", str(manifest), "feature", "status", "1.1.1", "released", "--uat-approved"]) == 0
+    first = remote(origin, "ABOUT.MD")
+    assert main(["--manifest", str(manifest), "feature", "status", "1.1.1", "released", "--uat-approved"]) == 0
+    assert remote(origin, "ABOUT.MD") == first
+
+
+def test_statuses_other_than_released_do_not_touch_the_changelog(manifest, origin):
+    assert main(["--manifest", str(manifest), "feature", "status", "1.1.2", "live"]) == 0
+    assert remote(origin, "ABOUT.MD").strip() == ABOUT.strip()
