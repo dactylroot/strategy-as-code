@@ -27,10 +27,10 @@ _SCREENSHOT_MIME = {
 }
 
 # Embedded (invisible, since it's an HTML comment) in every mirrored Issue's
-# body so GitHub itself - not just BUGS.MD's GH Issue column - can answer
+# body so GitHub itself - not just BUGS.MD's Issue column - can answer
 # "does this bug already have an Issue?". BUGS.MD is git-tracked and gets
 # reset/restored by CI on deploy; if that restore ever no-ops (as happened
-# 2026-07-14, see strategy-as-code history), the GH Issue column can revert
+# 2026-07-14, see strategy-as-code history), the Issue column can revert
 # to blank even though the Issue already exists. Re-scanning Issues each
 # pass makes create_missing_issues idempotent regardless of BUGS.MD's state.
 _DEDUP_MARKER_RE = re.compile(r"<!-- strategy-as-code:bugs-md-id=(\d+) -->")
@@ -89,7 +89,7 @@ def _scan_mirrored_issues() -> dict[int, dict]:
 
 def create_missing_issues() -> None:
     """One-way mirror: for every bug row in BUGS.MD lacking a linked GitHub
-    Issue, create one and backfill the row's GH Issue column. Never reads
+    Issue, create one and backfill the row's Issue column. Never reads
     Issues back into BUGS.MD - it stays the authoritative source, this is a
     creation-time export only. Covers rows written by either this app's own
     UI or an embedding host's own bug-report feature (e.g. renewals'
@@ -97,7 +97,7 @@ def create_missing_issues() -> None:
 
     Before creating anything, cross-checks GitHub's own Issues for the dedup
     marker (see _scan_mirrored_issues) so a bug that already has a mirrored
-    Issue is never duplicated even if BUGS.MD's GH Issue column was lost or
+    Issue is never duplicated even if BUGS.MD's Issue column was lost or
     reverted."""
     if not settings.forge_repo or not settings.git_token:
         return
