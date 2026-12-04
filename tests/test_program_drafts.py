@@ -190,8 +190,9 @@ def test_only_hub_admins_may_change_or_send_program_initiatives(client, prog):
     from fastapi import HTTPException
     from app import hub_identity as hub
     from app.routers import api
+    from tests.hub_caps import caps_for
     for role, allowed in (("viewer", False), ("editor", False), ("admin", True)):
-        req = NS(state=NS(identity=hub.Identity(email="x@example.com", role=role)))
+        req = NS(state=NS(identity=hub.Identity(email="x@example.com", role=role, capabilities=caps_for(role))))
         if allowed:
             assert api._program_registry(req) is not None
         else:

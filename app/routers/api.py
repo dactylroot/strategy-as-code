@@ -790,13 +790,36 @@ def list_inbox(request: Request):
     return [i.__dict__ for i in inbox_lib.list_items(settings.project_dir)]
 
 
+@router.get("/limited/features")
+def limited_features(request: Request):
+    """The Features page as data, for an app that shows it to a person itself (see planning_token): every feature, and
+    the person's own submissions. The same rows the contributor page lists."""
+    product = product_parser.parse(settings.product_md)
+    features = sorted(product.all_features, key=lambda f: [int(p) if p.isdigit() else 0 for p in f.wbs.split(".")])
+    return {"features": [f.model_dump(mode="json") for f in features],
+            "mine": inbox_lib.mine(settings.project_dir, request_email(request))}
+
+
+@router.get("/limited/bugs")
+def limited_bugs(request: Request):
+    """The Bugs page as data: only the bugs a limited person may see (with a WBS reference, or their own; Notes only on
+    their own) and the person's own submissions."""
+    from .. import contributor
+    email = request_email(request)
+    doc = bugs_parser.parse(settings.bugs_md) if settings.bugs_md.exists() else bugs_parser._parse_text(_EMPTY_BUGS)
+    active, closed = contributor.visible_bugs(doc, inbox_lib.own_item_ids(settings.project_dir, email))
+    return {"active": [b.model_dump(mode="json") for b in active], "closed": [b.model_dump(mode="json") for b in closed],
+            "mine": inbox_lib.mine(settings.project_dir, email)}
+
+
 @router.post("/inbox", status_code=201, dependencies=[Depends(_rate_limit)])
 @program_write(lambda kw: f"inbox: {kw['req'].type} submitted: {kw['req'].title[:80]}")
 def submit_inbox(request: Request, req: InboxSubmit):
     if req.type == inbox_lib.TASK:
         raise HTTPException(status_code=422, detail="Planning tasks are sent from the program's initiatives, not submitted.")
-    if _hub.is_reporter(getattr(request.state, "identity", None)) and req.type != "bug":
-        raise HTTPException(status_code=403, detail="Your role can report bugs only.")
+    identity = getattr(request.state, "identity", None)
+    if _hub.is_limited(identity) and req.type != "bug" and not _hub.has(identity, "inbox.submit.feature"):
+        raise HTTPException(status_code=403, detail="You can report bugs only.")
     actor = request_actor(request)
     who = actor.name if actor else "anonymous"
     try:

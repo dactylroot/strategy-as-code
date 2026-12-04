@@ -5,6 +5,7 @@ import httpx
 import pytest
 
 from app import hub_identity as hub
+from tests.hub_caps import caps_header
 from tests.test_project_scope import origin_of, program  # noqa: F401  (the program fixture)
 
 HUB_URL = "http://hub/revops/internal/auth?app=strategy"
@@ -35,8 +36,9 @@ def hub_mode(monkeypatch):
                     return httpx.Response(403)
                 if PEOPLE.get(viewed) is None:
                     return httpx.Response(403)
-                return httpx.Response(200, headers={"X-User-Email": viewed, "X-App-Role": PEOPLE[viewed], "X-View-Only": "1"})
-            return httpx.Response(200, headers={"X-User-Email": email, "X-App-Role": "admin" if role in ("admin", "oldhub") else role})
+                return httpx.Response(200, headers={"X-User-Email": viewed, "X-App-Role": PEOPLE[viewed], "X-Capabilities": caps_header(PEOPLE[viewed]), "X-View-Only": "1"})
+            return httpx.Response(200, headers={"X-User-Email": email, "X-App-Role": "admin" if role in ("admin", "oldhub") else role,
+                                                               "X-Capabilities": caps_header("admin" if role in ("admin", "oldhub") else role)})
 
     monkeypatch.setattr(hub.httpx, "AsyncClient", FakeAsyncClient)
     yield calls

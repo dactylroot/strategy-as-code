@@ -176,7 +176,8 @@ Supports `linux/amd64` and `linux/arm64`.
 | `SERVER_CONFIG` | `~/.config/strategy-as-code/server.yml` | Path to deployment config (`project_dir`, `lock_project`, `app_title`) |
 | `BASE_PATH` | (empty) | URL prefix to serve under, e.g. `/strategy` - see [Embedded](#embedded) below |
 | `AUTH_INTROSPECT_URL` | (empty) | Host session-introspection endpoint - see [Embedded](#embedded) below |
-| `HUB_AUTH_URL` | (empty) | RevOps hub `/internal/auth?app=strategy`. Enables hub identity: the visitor's cookie is forwarded, the hub's `X-User-Email` and `X-App-Role` answer is the only identity accepted (`viewer` reads, `editor` and `admin` write, `contributor` and `reporter` are limited roles, see Roles in hub mode; the request names its project with `&project=<key>` and the manifest key must equal the hub's app key), and `X-Host-User` is ignored |
+| `HUB_PLANNING_PUBLIC_KEY` | (empty) | The hub's token signing key (base64url Ed25519, from the hub's `GET /internal/planning-key`). Enables `X-Planning-Token`: an app's server shows a person this project's Features and Bugs pages with a token the hub signed, so the person needs no access here; see Roles in hub mode |
+| `HUB_AUTH_URL` | (empty) | RevOps hub `/internal/auth?app=strategy`. Enables hub identity: the visitor's cookie is forwarded, the hub's `X-User-Email` and `X-Capabilities` answer is the only identity accepted (the hub decides who holds what; this app enforces capabilities and never interprets a role name, see Roles in hub mode; the request names its project with `&project=<key>` and the manifest key must equal the hub's app key), and `X-Host-User` is ignored |
 | `PROGRAM_MANIFEST` | (empty) | Path to a `PROGRAM.MD`. Enables program mode: each project listed in its Projects table is cloned and served under `<base>/p/<key>/`, and the front page becomes the program overview. Can also be set as `program_manifest` in `server.yml` |
 | `PROGRAM_MANIFEST_REPO` | (empty) | Git URL of a repository holding `PROGRAM.MD`, as an alternative to `PROGRAM_MANIFEST`. The service clones it (with `GIT_TOKEN`), reloads the project list from it on every poll and on a push webhook for it, and commits changes to the manifest's `## Initiatives` section to it as the signed-in person. The Projects table is never written by the service. Startup fails if the manifest cannot be fetched |
 | `PROGRAM_MANIFEST_PATH` | `PROGRAM.MD` | Path of the manifest inside `PROGRAM_MANIFEST_REPO` |
@@ -212,6 +213,8 @@ authenticates with `GIT_TOKEN` over https; a bare ssh alias such as `forge:owner
 
 ### Roles in hub mode
 
+The hub owns the roles: what a role means is a set of capabilities in the hub's `app/planning_caps.py`, sent in `X-Capabilities`. The role names below are the hub's labels; this app checks capabilities only (`planning.read`, `planning.write` and `planning.manage` for the first two rows, and the limited ones listed under each route in `LIMITED_ROUTES`).
+
 | Role | Who the hub gives it to | What it reaches |
 |---|---|---|
 | `viewer` | (reserved) | Every page, read only |
@@ -219,9 +222,13 @@ authenticates with `GIT_TOKEN` over https; a bare ssh alias such as `forge:owner
 | `contributor` | An active Power User of the project's app | In its own project only: the Features and Bugs pages (a read-only view with a submit form, not the editing pages), `POST /api/inbox` for bugs and features, `GET /api/inbox/mine`, `PATCH` and `DELETE` on its own waiting items, screenshots of its own items, and `GET /api/about/html` |
 | `reporter` | Anyone else with a grant in the project's app | In its own project only: `POST /api/inbox` for bugs, `GET /api/inbox/mine`, screenshots of its own items, and `GET /api/about/html`. No page opens |
 
-A limited role is a table of method and path patterns (`CONTRIBUTOR_ROUTES` and `REPORTER_ROUTES` in `app/hub_identity.py`): a route not listed there is closed to it, so a new endpoint stays closed until someone lists it. Ownership of an inbox item is checked by the endpoint, by the submitter's email.
+A limited person is held to a table of capability, method and path patterns (`LIMITED_ROUTES` in `app/hub_identity.py`): a route not listed there is closed to them, so a new endpoint stays closed until someone lists it. Ownership of an inbox item is checked by the endpoint, by the submitter's email.
 
 What a contributor sees is filtered on the server (`app/contributor.py`): every feature, with its notes; a bug only when it has a WBS reference or the contributor submitted it, with its notes only when it is theirs; a closed bug only when it is theirs (the Closed table has no WBS column).
+
+### Tokens for an app's server
+
+A request with `X-Planning-Token` is answered from the token and the hub is not asked (`app/planning_token.py`). The hub signs it with Ed25519 for one person and one project, for two minutes. It must be for the project in the path, only its limited capabilities are honoured (an app can never make a person an editor), `vo` (view only) refuses every write, and paths outside `/p/<project>/` are refused. `GET /api/limited/features` and `GET /api/limited/bugs` are the contributor pages as data, with the same bug visibility, for an app that renders them itself. The token is not single use: an app may send one for several requests while it lasts.
 
 ### Writes must come from this site's own pages
 

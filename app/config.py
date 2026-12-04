@@ -35,6 +35,7 @@ class Settings(BaseSettings):
     program_manifest_path: str = "PROGRAM.MD"   # where the manifest is in that repository
     program_manifest_branch: str = ""  # its branch; empty = the repository's default branch
     hub_auth_url: str = ""           # RevOps hub /internal/auth?app=strategy; enables hub identity and roles
+    hub_planning_public_key: str = ""  # the hub's token signing key (base64url Ed25519, hub /internal/planning-key); enables X-Planning-Token
     trusted_origins: str = ""        # comma-separated origins whose browser writes are accepted in hub mode, for a host reached
                                      # over plain http (no Sec-Fetch-Site is sent there), e.g. "http://172.30.0.4"
     program_poll_seconds: int = 45   # background refresh of every member project; 0 disables
@@ -233,6 +234,10 @@ class _SettingsProxy:
     @property
     def hub_auth_url(self) -> str:
         return _base.hub_auth_url
+
+    @property
+    def hub_planning_public_key(self) -> str:
+        return _base.hub_planning_public_key
 
     @property
     def program_poll_seconds(self) -> int:
