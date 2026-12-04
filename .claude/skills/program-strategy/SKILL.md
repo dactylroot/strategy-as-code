@@ -84,7 +84,7 @@ Marking a feature Complete sets it to `Live`, so it lands in **Review** and stay
 
 How a status, notes, score or bug change reaches the markdown files depends on whether the project belongs to a **program**.
 
-**Program mode** - a `PROGRAM.MD` manifest lists this repository. Look for it at or above the working directory, in a `program/` folder there, or at `$STRATEGY_MANIFEST`; the project's key is the manifest row whose `Repo / Path` is this repository. In program mode PRODUCT.MD and BUGS.MD are shared with other writers (the web UI, other developers), so **do not edit them in the working tree** - least of all on a feature branch, where the edit collides with the same row changed elsewhere. Use the `strategy` CLI instead. It applies the change to the latest copy of the file on the project's planning branch, commits it as you, and pushes it, so the code pull request contains only code:
+**Program mode** - a `PROGRAM.MD` manifest lists this repository. Look for it at or above the working directory, in a `program/` folder there, or at `$STRATEGY_MANIFEST`; the project's key is the manifest row whose `Repo / Path` is this repository. In program mode PRODUCT.MD and BUGS.MD are shared with other writers (the web UI, other developers), so **do not edit them in the working tree** - least of all on a feature branch, where the edit collides with the same row changed elsewhere. Use the `strategy` CLI instead. It applies the change to the latest copy of the file on the project's planning branch, commits it as you, and pushes it straight to the planning branch. No pull request is needed or opened for planning changes, and any pull request for the feature contains only code:
 
 ```bash
 S=<skill-dir>/scripts/strategy
@@ -120,7 +120,7 @@ $S bug close  12 --resolved-in 0.4.2    # only after UAT confirms the fix
 - Add `-p <key>` when the manifest lists several projects, and `--manifest <path>` if it is not found automatically.
 - The commit author is read from `$STRATEGY_ACTOR` (`Name <email>`) or git `user.name`/`user.email`.
 - The CLI needs the strategy-as-code requirements installed; if it fails with an import error, point `STRATEGY_PYTHON` at a Python that has them.
-- After a CLI write the working-tree copy of the file is stale (the change lives on the planning branch until it is merged). Do not re-read it as current state or "fix" it by hand; read the planning branch (`git fetch`, then `git show <branch>:PRODUCT.MD`) or the web UI.
+- After a CLI write the working-tree copy of the file is stale (the change lives only on the planning branch, which is never merged into the code branch). Do not re-read it as current state or "fix" it by hand; read the planning branch (`git fetch`, then `git show <branch>:PRODUCT.MD`) or the web UI.
 - To remove a sub-area or area that still holds features, use `structure sub merge` / `structure area merge` (not hand-moving features one by one): features, this project's initiative bullets and bug refs, and the Product Scope item all follow in one commit. The Structure page does the same (*Merge into…*, tick-and-move, or drag onto another sub-area) and previews the new codes first. Run `--dry-run` first and relay its notes.
 - `feature move` prints notes about references it cannot update (other mentions of the old code in notes or Known Gaps, and initiatives in other projects or the manifest that cite `key:old`). Relay those to the user.
 - The CLI covers program initiatives (`$S initiative ...`, below) and the WBS structure (`$S structure ...`) and a feature's membership in a project initiative in ABOUT.MD (`$S feature initiative`), but not the rest of ABOUT.MD (backlog and changelog) or the prose sections (summary, users, scope summary, workflows). Edit the Product Scope text directly (it is prose) but keep it aligned with the WBS as described under PRODUCT.MD. Make those edits directly, say that you did, and expect to reconcile them with the planning branch. Never edit the `## Initiatives` section of `PROGRAM.MD` by hand; use `$S initiative`.
@@ -199,7 +199,7 @@ Stakeholder and leadership-facing product overview. The canonical registry for a
 
    ![Product Work Breakdown Structure](docs/wbs.png)
    ```
-   Do NOT use `<iframe>` or `<style>` tags. GitHub strips them and outputs their content as raw text.
+   Do NOT use `<iframe>` or `<style>` tags. Git forges (GitHub, Forgejo) strip them and output their content as raw text.
 5. **Core Workflows** - Numbered subsection per user persona. Each workflow is a numbered step list showing the end-to-end flow.
 6. **Features** - WBS-coded tables grouped by area and sub-area. Columns: `WBS | Feature | Status | Value | Effort | Notes`, plus optional trailing `Flag | Owner | UAT Confirmed` columns. See status values and Feature table format below.
 7. **Known Gaps for Team Discussion** - One subsection per gap. Written as a short paragraph explaining the problem, what's missing, and why it matters. `Gap` is a flag/tag, not a stored Status value (see Feature Lifecycle) - a subsection here doesn't require a matching `Gap`-status row, though it commonly pairs with a flagged feature (Flag column set). Reference the relevant WBS code(s) in the heading or body: a specific feature (e.g. `1.2.9`) if one exists, or an entire Level 2 sub-area (e.g. `WBS 1.2`) if the gap doesn't map to a single feature.
@@ -292,7 +292,7 @@ Bug tracking. Two sections: `## Active` (bugs still on the board, including code
 ```markdown
 ## Active
 
-| ID | Title | Severity | Status | Notes | WBS | Fix Version | Owner | UAT Confirmed | GH Issue |
+| ID | Title | Severity | Status | Notes | WBS | Fix Version | Owner | UAT Confirmed | Issue |
 |----|-------|----------|--------|-------|-----|-------------|-------|----------------|----------|
 | 1 | Short title | Medium | Open | Optional notes | 1.2.3 |  |  |  |  |
 ```
@@ -307,7 +307,7 @@ Bug tracking. Two sections: `## Active` (bugs still on the board, including code
 - `Resolved` → `Closed` (fix verified - user confirms or tests pass in production; the bug moves to the `## Closed` section)
 - `Resolved` → `Investigating` (UAT fails or the fix doesn't hold - the bug panel's "Mark Incomplete" button reopens it and clears the resolution metadata that no longer applies, Fix Version and UAT confirmation)
 
-`Open`, `Investigating`, and `Resolved` are all *active* - a bug keeps its board row and, when mirrored, its GitHub Issue stays open through all three. Only moving to `## Closed` closes the mirrored Issue. This matches the GitHub flow: `Open → Open → Open → Closed`.
+`Open`, `Investigating`, and `Resolved` are all *active* - a bug keeps its board row and, when mirrored, its forge issue stays open through all three. Only moving to `## Closed` closes the mirrored issue. This matches the forge's issue flow: `Open → Open → Open → Closed`.
 
 **When a fix is implemented but not yet verified by the user or in production, set status to `Resolved`** (in program mode: `strategy bug status <id> resolved --fix <version>`). Do not close the bug (move it to `## Closed`) until the fix is confirmed in UAT.
 
@@ -317,18 +317,18 @@ Bug tracking. Two sections: `## Active` (bugs still on the board, including code
 
 **UAT Confirmed** is `Yes` once a human has verified the fix in production/staging - it's the signal that a `Resolved` bug is ready to advance to `Closed`. Leave blank until then; any value other than `Yes`/`true` reads as unconfirmed.
 
-**GH Issue** is a one-way mirror column - never hand-edit it. A background reconciliation loop creates a real GitHub Issue for any bug row that doesn't have one yet, writes the issue number back into this column, and keeps the Issue's open/closed state in sync with which section the row lives in (`## Active` → open, `## Closed` → closed). Each mirrored Issue's body embeds an invisible `<!-- strategy-as-code:bugs-md-id=N -->` marker so re-scans stay idempotent even if this column's value is ever lost (e.g. a deploy that restores BUGS.MD from a stale commit and reverts the column to blank - this has happened in practice). If a bug's Notes mention a screenshot being attached, the same loop looks for `.screenshots/bug_<ID>.*` in the project directory and uploads it as a GitHub Release asset linked from the mirrored Issue.
+**Issue** (headed `GH Issue` in older files, which read the same and keep their header) is a one-way mirror column - never hand-edit it. A background reconciliation loop creates a real issue on the project's git forge (GitHub or Forgejo) for any bug row that doesn't have one yet, writes the issue number back into this column, and keeps the issue's open/closed state in sync with which section the row lives in (`## Active` → open, `## Closed` → closed). Each mirrored issue's body embeds an invisible `<!-- strategy-as-code:bugs-md-id=N -->` marker so re-scans stay idempotent even if this column's value is ever lost (e.g. a deploy that restores BUGS.MD from a stale commit and reverts the column to blank - this has happened in practice). If a bug's Notes mention a screenshot being attached, the same loop looks for `.screenshots/bug_<ID>.*` in the project directory and uploads it as a release asset on the forge, linked from the mirrored issue.
 
 **Closed table format:**
 ```markdown
 ## Closed
 
-| ID | Title | Notes | Resolved In | GH Issue |
+| ID | Title | Notes | Resolved In | Issue |
 |----|-------|-------|-------------|----------|
 | 3 | Short title | web/routes.py — root-caused and fixed | 0.2.0 |  |
 ```
 
-When closing a bug, its row is removed from `## Active` and a new row is appended to `## Closed` carrying forward the bug's own Notes (its Fix Version becomes Resolved In; its GH Issue number, if any, also carries over). There is no Date column - `close_bug`/`transform_close_bug` take no date argument. `Fix In Progress` on an old row still reads as `Resolved` (a retired status folded into the current lifecycle), and a legacy `## Resolved` header is still read as `## Closed` so old files keep working - but rename a legacy `## Resolved` header to `## Closed` the next time you touch that file, rather than perpetuating the old name.
+When closing a bug, its row is removed from `## Active` and a new row is appended to `## Closed` carrying forward the bug's own Notes (its Fix Version becomes Resolved In; its Issue number, if any, also carries over). There is no Date column - `close_bug`/`transform_close_bug` take no date argument. `Fix In Progress` on an old row still reads as `Resolved` (a retired status folded into the current lifecycle), and a legacy `## Resolved` header is still read as `## Closed` so old files keep working - but rename a legacy `## Resolved` header to `## Closed` the next time you touch that file, rather than perpetuating the old name.
 
 Avoid literal `|` characters anywhere in a bug's Title or Notes, even markdown-escaped (`\|`) - the parser splits table rows on raw `|` with no regard for escaping, so any literal pipe (escaped or not) shifts every field after it by one column. Use a word instead (e.g. "or") wherever a pipe would otherwise be tempting.
 
@@ -409,4 +409,4 @@ Roadmap tables, PRD docs, Gantt-style timelines, OKR trackers, sprint plans
 
 ## Integrations
 
-Works with GitHub Issues, Linear, Notion, Jira via paste-in context
+Works with forge issues (GitHub, Forgejo), Linear, Notion, Jira via paste-in context

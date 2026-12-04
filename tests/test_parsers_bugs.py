@@ -305,8 +305,8 @@ class TestColumnCountMatchesHeader:
         assert doc.active[0].status == BugStatus.resolved
         assert doc.active[0].uat_confirmed is True
 
-    def test_set_gh_issue_preserves_10_column_schema(self):
-        new_text, ok = parser.transform_set_gh_issue(self.RENEWALS_SCHEMA, 35, "42")
+    def test_set_issue_preserves_10_column_schema(self):
+        new_text, ok = parser.transform_set_issue(self.RENEWALS_SCHEMA, 35, "42")
         assert ok
         row = next(l for l in new_text.splitlines() if l.startswith("| 35 |"))
         cells = [c.strip() for c in row.split("|")[1:-1]]
@@ -392,3 +392,18 @@ class TestColumnCountMatchesHeader:
         assert 1 not in [b.id for b in doc.active]
         assert 1 in [r.id for r in doc.closed]
         assert "## Closed" not in result  # legacy header preserved
+
+
+def test_issue_column_reads_under_either_header():
+    for header in ("Issue", "GH Issue"):
+        text = (
+            "# Bugs\n\n## Active\n\n"
+            f"| ID | Title | Severity | Status | Notes | WBS | Fix Version | Owner | UAT Confirmed | {header} |\n"
+            "|----|-------|----------|--------|-------|-----|-------------|-------|----------------|----------|\n"
+            "| 1 | A | Low | Open | n | | | | | 42 |\n\n"
+            f"## Closed\n\n| ID | Title | Notes | Resolved In | {header} |\n|----|-------|-------|-------------|----------|\n"
+            "| 2 | B | n | 1.0.0 | 7 |\n"
+        )
+        doc = parser._parse_text(text)
+        assert doc.active[0].issue == "42" and doc.active[0].gh_issue == "42"
+        assert doc.closed[0].issue == "7"

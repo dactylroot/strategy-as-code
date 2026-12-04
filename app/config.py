@@ -3,6 +3,7 @@ import re
 import figtion
 from . import scope
 from pathlib import Path
+from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings
 
 
@@ -17,18 +18,18 @@ class Settings(BaseSettings):
     host_login_url: str = ""  # Host's login entry point; redirect target in passthrough mode
     host_home_url: str = ""  # Host's home page; the Program overview title links back to it when set
     embed_chrome: bool = False  # When True, hide this app's own sidebar/nav (host provides its own)
-    github_repo: str = ""  # Host-registered "owner/repo" (on the configured forge: GitHub or Forgejo) for the bug-report issue mirror below,
+    forge_repo: str = Field("", validation_alias=AliasChoices("forge_repo", "github_repo"))  # FORGE_REPO, or the old GITHUB_REPO; host-registered "owner/repo" (on the configured forge: GitHub or Forgejo) for the bug-report issue mirror below,
                            # e.g. "dactylroot/t3-renewals-manager" - same pattern as
                            # auth_introspect_url/host_login_url: an embedding host declares this
                            # via its own docker-compose env vars, and its mere presence enables
-                           # the feature (see github_issues.py).
+                           # the feature (see forge_issues.py).
 
     # ── Content git-sync (writes to a dedicated branch, never main/staging) ──
     git_sync_enabled: bool = False
     git_sync_branch: str = "content-sync"
     git_sync_remote: str = "content-sync-origin"
     # Screenshots are never committed to a project's branches: standalone ones are uploaded as
-    # Release assets on the forge (see github_issues.py), program projects keep theirs on refs/planning/assets (see assets.py).
+    # Release assets on the forge (see forge_issues.py), program projects keep theirs on refs/planning/assets (see assets.py).
     program_manifest: str = ""  # path to a PROGRAM.MD; enables /p/<key>/ project-scoped routes
     program_manifest_repo: str = ""    # or: a git repository holding PROGRAM.MD, cloned and written by the service
     program_manifest_path: str = "PROGRAM.MD"   # where the manifest is in that repository
@@ -43,7 +44,7 @@ class Settings(BaseSettings):
     git_sync_paths: str = "PRODUCT.MD,ABOUT.MD,BUGS.MD,README.MD"
     git_sync_poll_seconds: int = 30
     git_token: str = ""  # Same token entrypoint.sh seeds into the HTTPS credential store;
-                         # reused here as the forge's REST API token for github_issues.py and pullrequest.py.
+                         # reused here as the forge's REST API token for forge_issues.py and pullrequest.py.
 
     model_config = {"env_prefix": ""}
 
@@ -270,8 +271,12 @@ class _SettingsProxy:
         return _base.embed_chrome
 
     @property
+    def forge_repo(self) -> str:
+        return _base.forge_repo
+
+    @property
     def github_repo(self) -> str:
-        return _base.github_repo
+        return _base.forge_repo
 
     @property
     def git_sync_enabled(self) -> bool:

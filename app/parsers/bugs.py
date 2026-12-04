@@ -21,12 +21,12 @@ _EMPTY_BUGS = """\
 
 ## Active
 
-| ID | Title | Severity | Status | Notes | WBS | Fix Version | Owner | UAT Confirmed | GH Issue | Created At | Last Updated |
+| ID | Title | Severity | Status | Notes | WBS | Fix Version | Owner | UAT Confirmed | Issue | Created At | Last Updated |
 |----|-------|----------|--------|-------|-----|-------------|-------|----------------|----------|------------|---------------|
 
 ## Closed
 
-| ID | Title | Notes | Resolved In | GH Issue | Created At | Last Updated |
+| ID | Title | Notes | Resolved In | Issue | Created At | Last Updated |
 |----|-------|-------|--------------|----------|------------|---------------|
 """
 
@@ -115,9 +115,9 @@ def _parse_table_rows(block: str) -> list[list[str]]:
 # 10) is what produced a corrupted, misaligned row in production in 2026-09.
 _ACTIVE_FIELDS = (
     "id", "title", "severity", "status", "notes", "wbs_ref", "fix_version",
-    "owner", "uat_confirmed", "gh_issue", "created_at", "last_updated",
+    "owner", "uat_confirmed", "issue", "created_at", "last_updated",
 )
-_CLOSED_FIELDS = ("id", "title", "notes", "resolved_in", "gh_issue", "created_at", "last_updated")
+_CLOSED_FIELDS = ("id", "title", "notes", "resolved_in", "issue", "created_at", "last_updated")
 
 
 def _section_column_count(text: str, section_header: str) -> int | None:
@@ -235,13 +235,13 @@ def _parse_text(text: str):
             fix_version = row[6].strip() if len(row) > 6 and row[6].strip() else None
             owner = row[7].strip() if len(row) > 7 and row[7].strip() else None
             uat_confirmed = len(row) > 8 and row[8].strip().lower() in ("yes", "true")
-            gh_issue = row[9].strip() if len(row) > 9 and row[9].strip() else None
+            issue = row[9].strip() if len(row) > 9 and row[9].strip() else None
             created_at = row[10].strip() if len(row) > 10 and row[10].strip() else None
             last_updated = row[11].strip() if len(row) > 11 and row[11].strip() else None
             active.append(BugItem(
                 id=bug_id, title=row[1], severity=severity,
                 status=status, notes=row[4], wbs_ref=wbs_ref, fix_version=fix_version,
-                owner=owner, uat_confirmed=uat_confirmed, gh_issue=gh_issue,
+                owner=owner, uat_confirmed=uat_confirmed, issue=issue,
                 created_at=created_at, last_updated=last_updated,
             ))
 
@@ -254,10 +254,10 @@ def _parse_text(text: str):
                 bug_id = int(row[0])
             except ValueError:
                 continue
-            gh_issue = row[4].strip() if len(row) > 4 and row[4].strip() else None
+            issue = row[4].strip() if len(row) > 4 and row[4].strip() else None
             created_at = row[5].strip() if len(row) > 5 and row[5].strip() else None
             last_updated = row[6].strip() if len(row) > 6 and row[6].strip() else None
-            closed.append(ClosedBug(id=bug_id, title=row[1], notes=row[2], resolved_in=row[3], gh_issue=gh_issue,
+            closed.append(ClosedBug(id=bug_id, title=row[1], notes=row[2], resolved_in=row[3], issue=issue,
                                      created_at=created_at, last_updated=last_updated))
 
     return BugDoc(raw_text=text, active=active, closed=closed)
@@ -336,8 +336,13 @@ def close_bug(path: Path, bug_id: int, resolved_in: str = "") -> None:
         _atomic_write(path, transform_close_bug(text, bug_id, resolved_in))
 
 
-def set_gh_issue(path: Path, bug_id: int, issue_ref: str) -> bool:
-    """Backfill the GH Issue column for a bug row - called by the periodic
+def set_gh_issue(*args, **kwargs) -> bool:
+    """The function's old name."""
+    return set_issue(*args, **kwargs)
+
+
+def set_issue(path: Path, bug_id: int, issue_ref: str) -> bool:
+    """Backfill the Issue column (headed GH Issue in older files) for a bug row - called by the periodic
     reconciliation loop (see ../github_issues.py) after mirroring a new bug to a
     real GitHub Issue. Returns False (without raising) if the row can't be
     found/updated unambiguously, so one bad row doesn't abort a whole backfill pass."""
@@ -345,7 +350,7 @@ def set_gh_issue(path: Path, bug_id: int, issue_ref: str) -> bool:
     with lock:
         _ensure_exists(path)
         text = path.read_text(encoding="utf-8")
-        new_text, ok = transform_set_gh_issue(text, bug_id, issue_ref)
+        new_text, ok = transform_set_issue(text, bug_id, issue_ref)
         if ok:
             _atomic_write(path, new_text)
         return ok
@@ -364,7 +369,7 @@ def transform_add_bug(text: str, req: BugCreate) -> tuple[str, BugItem]:
         "id": new_id, "title": req.title, "severity": req.severity.value,
         "status": "Open", "notes": req.notes, "wbs_ref": req.wbs_ref or "",
         "fix_version": "", "owner": req.owner or "", "uat_confirmed": "",
-        "gh_issue": "", "created_at": today, "last_updated": today,
+        "issue": "", "created_at": today, "last_updated": today,
     }
     column_count = _section_column_count(text, "## Active")
     new_row = _build_row(values, _ACTIVE_FIELDS, column_count)
@@ -395,7 +400,7 @@ def transform_update_bug(text: str, bug_id: int, req: BugUpdate) -> tuple[str, B
         "id": bug_id, "title": new_title, "severity": new_severity.value,
         "status": new_status.value, "notes": new_notes, "wbs_ref": bug.wbs_ref or "",
         "fix_version": new_fix_ver or "", "owner": new_owner or "",
-        "uat_confirmed": "Yes" if new_uat else "", "gh_issue": bug.gh_issue or "",
+        "uat_confirmed": "Yes" if new_uat else "", "issue": bug.issue or "",
         "created_at": bug.created_at or "", "last_updated": last_updated,
     }
     column_count = _section_column_count(text, "## Active")
@@ -409,7 +414,7 @@ def transform_update_bug(text: str, bug_id: int, req: BugUpdate) -> tuple[str, B
     return new_text, BugItem(id=bug_id, title=new_title, severity=new_severity,
                              status=new_status, notes=new_notes, wbs_ref=bug.wbs_ref,
                              fix_version=new_fix_ver, owner=new_owner, uat_confirmed=new_uat,
-                             gh_issue=bug.gh_issue, created_at=bug.created_at, last_updated=last_updated)
+                             issue=bug.issue, created_at=bug.created_at, last_updated=last_updated)
 
 
 def transform_close_bug(text: str, bug_id: int, resolved_in: str = "") -> str:
@@ -426,7 +431,7 @@ def transform_close_bug(text: str, bug_id: int, resolved_in: str = "") -> str:
     # moved sections.
     values = {
         "id": bug_id, "title": bug.title, "notes": bug.notes,
-        "resolved_in": resolved_in, "gh_issue": bug.gh_issue or "",
+        "resolved_in": resolved_in, "issue": bug.issue or "",
         "created_at": bug.created_at or "", "last_updated": date.today().isoformat(),
     }
     # Closing removes the bug from the active board entirely (it lives only in
@@ -447,7 +452,12 @@ def transform_close_bug(text: str, bug_id: int, resolved_in: str = "") -> str:
     return text
 
 
-def transform_set_gh_issue(text: str, bug_id: int, issue_ref: str) -> tuple[str, bool]:
+def transform_set_gh_issue(*args, **kwargs):
+    """The function's old name."""
+    return transform_set_issue(*args, **kwargs)
+
+
+def transform_set_issue(text: str, bug_id: int, issue_ref: str) -> tuple[str, bool]:
     text = _normalize_corrupted_rows(text)
     doc = _parse_text(text)
     bug = next((b for b in doc.active if b.id == bug_id), None)
@@ -457,7 +467,7 @@ def transform_set_gh_issue(text: str, bug_id: int, issue_ref: str) -> tuple[str,
         "id": bug_id, "title": bug.title, "severity": bug.severity.value,
         "status": bug.status.value, "notes": bug.notes, "wbs_ref": bug.wbs_ref or "",
         "fix_version": bug.fix_version or "", "owner": bug.owner or "",
-        "uat_confirmed": "Yes" if bug.uat_confirmed else "", "gh_issue": issue_ref,
+        "uat_confirmed": "Yes" if bug.uat_confirmed else "", "issue": issue_ref,
         "created_at": bug.created_at or "", "last_updated": bug.last_updated or "",
     }
     column_count = _section_column_count(text, "## Active")
@@ -485,7 +495,7 @@ def transform_rewrite_wbs_refs(text: str, old: str, new: str) -> str:
             "id": bug.id, "title": bug.title, "severity": bug.severity.value,
             "status": bug.status.value, "notes": bug.notes, "wbs_ref": new,
             "fix_version": bug.fix_version or "", "owner": bug.owner or "",
-            "uat_confirmed": "Yes" if bug.uat_confirmed else "", "gh_issue": bug.gh_issue or "",
+            "uat_confirmed": "Yes" if bug.uat_confirmed else "", "issue": bug.issue or "",
             "created_at": bug.created_at or "", "last_updated": today,
         }
         new_row = _build_row(values, _ACTIVE_FIELDS, column_count)

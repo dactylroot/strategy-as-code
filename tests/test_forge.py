@@ -8,7 +8,7 @@ import httpx
 import pytest
 
 from app import forge as forge_mod
-from app import github_issues, poller
+from app import forge_issues, poller
 from app import pullrequest as pr
 from app.forge import Forge, Forgejo, get_forge
 from app.manifest import ProjectSpec
@@ -94,7 +94,7 @@ def test_forgejo_git_credential_names_the_forge_user_and_its_tls_trust():
 def configured(monkeypatch, tmp_path):
     import app.config as cfg_mod
     monkeypatch.setattr(cfg_mod, "_runtime_project_dir", tmp_path)
-    monkeypatch.setattr(cfg_mod._base, "github_repo", "cory/widgets")
+    monkeypatch.setattr(cfg_mod._base, "forge_repo", "cory/widgets")
     monkeypatch.setattr(cfg_mod._base, "git_token", "tok")
 
 
@@ -118,7 +118,7 @@ def test_forgejo_issue_is_created_with_label_ids_that_exist_first(forgejo, confi
 
     monkeypatch.setattr(httpx, "get", fake_get)
     monkeypatch.setattr(httpx, "post", fake_post)
-    assert github_issues._create_issue(_bug(owner="Ada")) == "42"
+    assert forge_issues._create_issue(_bug(owner="Ada")) == "42"
     made_label = next(c for c in calls if c[0] == "POST" and c[1].endswith("/labels"))
     assert made_label[2] == {"name": "severity-high", "color": "d93f0b"}
     issue = next(c for c in calls if c[0] == "POST" and c[1].endswith("/issues"))
@@ -131,13 +131,13 @@ def test_forgejo_existing_label_is_reused_not_recreated(forgejo, configured, mon
     posted = []
     monkeypatch.setattr(httpx, "get", lambda url, params=None, **kw: _Resp(200, [{"name": "severity-high", "id": 5}] if params["page"] == 1 else []))
     monkeypatch.setattr(httpx, "post", lambda url, json=None, **kw: (posted.append(url), _Resp(201, {"number": 1}))[1])
-    github_issues._create_issue(_bug())
+    forge_issues._create_issue(_bug())
     assert posted == ["https://forge.example.com/api/v1/repos/cory/widgets/issues"]
 
 
 def test_forgejo_listing_pages_until_an_empty_page_and_asks_for_issues_only(forgejo, configured, monkeypatch):
     seen = []
-    marker = github_issues._dedup_marker
+    marker = forge_issues._dedup_marker
 
     def fake_get(url, params=None, headers=None, timeout=None, **kw):
         seen.append(params)
@@ -145,7 +145,7 @@ def test_forgejo_listing_pages_until_an_empty_page_and_asks_for_issues_only(forg
         return _Resp(200, pages[params["page"]])      # each page is shorter than a "full" one: only the empty page ends the listing
 
     monkeypatch.setattr(httpx, "get", fake_get)
-    assert github_issues._scan_mirrored_issues() == {7: {"number": "1", "state": "open"}, 8: {"number": "2", "state": "closed"}}
+    assert forge_issues._scan_mirrored_issues() == {7: {"number": "1", "state": "open"}, 8: {"number": "2", "state": "closed"}}
     assert [p["page"] for p in seen] == [1, 2, 3] and all(p["type"] == "issues" and p["state"] == "all" for p in seen)
 
 
@@ -154,30 +154,30 @@ def test_github_listing_still_stops_on_a_short_page(configured, monkeypatch):
 
     def fake_get(url, params=None, headers=None, timeout=None):
         pages.append(params["page"])
-        return _Resp(200, [{"number": 1, "state": "open", "body": github_issues._dedup_marker(1)}])
+        return _Resp(200, [{"number": 1, "state": "open", "body": forge_issues._dedup_marker(1)}])
 
     monkeypatch.setattr(httpx, "get", fake_get)
-    assert github_issues._scan_mirrored_issues() == {1: {"number": "1", "state": "open"}} and pages == [1]
+    assert forge_issues._scan_mirrored_issues() == {1: {"number": "1", "state": "open"}} and pages == [1]
 
 
 def test_forgejo_closes_without_a_state_reason(forgejo, configured, monkeypatch):
     sent = {}
     monkeypatch.setattr(httpx, "patch", lambda url, json=None, headers=None, timeout=None, **kw: (sent.update(url=url, json=json), _Resp(200))[1])
-    github_issues._close_issue("12", 3)
+    forge_issues._close_issue("12", 3)
     assert sent == {"url": "https://forge.example.com/api/v1/repos/cory/widgets/issues/12", "json": {"state": "closed"}}
 
 
 def test_github_closes_with_its_state_reason(configured, monkeypatch):
     sent = {}
     monkeypatch.setattr(httpx, "patch", lambda url, json=None, headers=None, timeout=None: (sent.update(url=url, json=json), _Resp(200))[1])
-    github_issues._close_issue("12", 3)
+    forge_issues._close_issue("12", 3)
     assert sent["url"] == "https://api.github.com/repos/cory/widgets/issues/12" and sent["json"]["state_reason"] == "completed"
 
 
 def test_forgejo_screenshot_goes_up_as_multipart_to_the_api_host(forgejo, configured, monkeypatch, tmp_path):
     shot = tmp_path / "bug_3.png"
     shot.write_bytes(b"\x89PNG")
-    monkeypatch.setattr(github_issues, "_asset_release_id", lambda: 11)
+    monkeypatch.setattr(forge_issues, "_asset_release_id", lambda: 11)
     monkeypatch.setattr(httpx, "get", lambda url, headers=None, timeout=None, **kw: _Resp(200, []))
     sent = {}
 
@@ -186,7 +186,7 @@ def test_forgejo_screenshot_goes_up_as_multipart_to_the_api_host(forgejo, config
         return _Resp(201, {"browser_download_url": "https://forge.example.com/attachments/abc"})
 
     monkeypatch.setattr(httpx, "post", fake_post)
-    assert github_issues._upload_screenshot_asset(3, shot) == "https://forge.example.com/attachments/abc"
+    assert forge_issues._upload_screenshot_asset(3, shot) == "https://forge.example.com/attachments/abc"
     assert sent["url"] == "https://forge.example.com/api/v1/repos/cory/widgets/releases/11/assets" and sent["params"] == {"name": "bug-3.png"}
     assert sent["files"]["attachment"] == ("bug-3.png", b"\x89PNG", "image/png") and sent["headers"]["Authorization"] == "token tok"
 
@@ -197,7 +197,7 @@ def test_a_configured_ca_bundle_reaches_every_api_call(configured, monkeypatch):
     monkeypatch.setenv("FORGE_TLS_VERIFY", "/etc/ca.pem")
     got = {}
     monkeypatch.setattr(httpx, "get", lambda url, params=None, headers=None, timeout=None, **kw: (got.update(kw), _Resp(200, []))[1])
-    github_issues._scan_mirrored_issues()
+    forge_issues._scan_mirrored_issues()
     assert got == {"verify": "/etc/ca.pem"}
 
 

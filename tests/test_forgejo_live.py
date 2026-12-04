@@ -20,7 +20,7 @@ import httpx
 import pytest
 
 import app.config as cfg_mod
-from app import github_issues
+from app import forge_issues
 from app import pullrequest as pr
 from app.forge import get_forge
 from app.models import BugItem, BugSeverity, BugStatus
@@ -50,7 +50,7 @@ def live(monkeypatch, scratch, tmp_path):
     for k, v in {"FORGE_KIND": "forgejo", "FORGE_URL": URL, "FORGE_TLS_VERIFY": TLS, "GIT_TOKEN": TOKEN}.items():
         monkeypatch.setenv(k, v)
     monkeypatch.setattr(cfg_mod, "_runtime_project_dir", tmp_path)
-    monkeypatch.setattr(cfg_mod._base, "github_repo", f"{owner}/{name}")
+    monkeypatch.setattr(cfg_mod._base, "forge_repo", f"{owner}/{name}")
     monkeypatch.setattr(cfg_mod._base, "git_token", TOKEN)
     return owner, name
 
@@ -62,36 +62,36 @@ def _bug(**kw):
 
 def test_issue_round_trip_creates_labels_finds_and_closes(live):
     bug = _bug(owner="Ada")
-    number = github_issues._create_issue(bug)
+    number = forge_issues._create_issue(bug)
     assert number
     assert _api("GET", f"/repos/{'/'.join(live)}/labels").json() and any(
         l["name"] == "severity-high" for l in _api("GET", f"/repos/{'/'.join(live)}/labels").json())
-    assert github_issues._scan_mirrored_issues()[bug.id] == {"number": number, "state": "open"}
-    github_issues._close_issue(number, bug.id)
-    assert github_issues._scan_mirrored_issues()[bug.id]["state"] == "closed"
+    assert forge_issues._scan_mirrored_issues()[bug.id] == {"number": number, "state": "open"}
+    forge_issues._close_issue(number, bug.id)
+    assert forge_issues._scan_mirrored_issues()[bug.id]["state"] == "closed"
 
 
 def test_a_second_issue_reuses_the_label(live):
     first, second = _bug(), _bug()
-    assert github_issues._create_issue(first) and github_issues._create_issue(second)
+    assert forge_issues._create_issue(first) and forge_issues._create_issue(second)
     labels = [l for l in _api("GET", f"/repos/{'/'.join(live)}/labels").json() if l["name"] == "severity-high"]
     assert len(labels) == 1
 
 
 def test_listing_pages_past_the_servers_page_cap(live):
-    made = [github_issues._create_issue(_bug()) for _ in range(3)]
+    made = [forge_issues._create_issue(_bug()) for _ in range(3)]
     assert all(made)
-    assert len(github_issues._scan_mirrored_issues()) >= 3
+    assert len(forge_issues._scan_mirrored_issues()) >= 3
 
 
 def test_screenshot_uploads_as_multipart_and_is_reused(live, tmp_path):
     shot = tmp_path / "shot.png"
     shot.write_bytes(b"\x89PNG\r\n\x1a\n" + b"0" * 64)
-    url = github_issues._upload_screenshot_asset(77, shot)
+    url = forge_issues._upload_screenshot_asset(77, shot)
     assert url
     # Forgejo answers an upload with /attachments/<uuid> and lists the same file under /releases/download/..., so the retry's URL differs;
     # what matters is that it is found, not uploaded a second time.
-    assert github_issues._upload_screenshot_asset(77, shot)
+    assert forge_issues._upload_screenshot_asset(77, shot)
     release = _api("GET", f"/repos/{'/'.join(live)}/releases/tags/bug-screenshots").json()
     assert [a["name"] for a in release["assets"]].count("bug-77.png") == 1
 

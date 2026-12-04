@@ -166,6 +166,7 @@ Supports `linux/amd64` and `linux/arm64`.
 | `FORGE_KIND` | `github` | The git forge the planning repositories live on: `github` or `forgejo` (Gitea API). One forge per deployment - see [Forges](#forges) |
 | `FORGE_URL` | `https://github.com` | The forge's web address. Required for `forgejo`, e.g. `https://forge.example.com` |
 | `FORGE_API_URL` | GitHub: `https://api.github.com`; Forgejo: `<FORGE_URL>/api/v1` | The REST API root, when it is not the default |
+| `FORGE_REPO` | (empty) | `owner/repo` that receives the bug-to-issue mirror; its presence enables the mirror. `GITHUB_REPO` still works |
 | `FORGE_UPLOADS_URL` | `https://uploads.github.com` | GitHub's release-asset upload host (unused by Forgejo) |
 | `FORGE_HOSTS` | (empty) | Extra host names or ssh aliases that mean the forge in a repository URL, comma separated (git also gets the credential for each as `https://<host>`) |
 | `FORGE_TLS_VERIFY` | `true` | `true`, `false`, or the path of a CA bundle - for the API calls and for git itself. A forge with a private CA needs the bundle |
@@ -205,8 +206,8 @@ FORGE_TLS_VERIFY=/etc/ssl/forge-ca.pem     # only for a private CA
 
 Where the two differ, the code follows the forge: Forgejo takes label ids rather than names (the severity labels are created on first use), has no
 head or base filter on its pull request list (the open ones are paged and matched by branch), caps a page below what is asked (so only an empty page
-ends a listing), uploads assets as a multipart form to the API host, and has no close reason. The `GH Issue` column in `BUGS.MD` keeps its name
-whichever forge holds the issue. A deployment serves one forge: every project in its manifest must live on it, listed by its https URL (the service
+ends a listing), uploads assets as a multipart form to the API host, and has no close reason. The `Issue` column in `BUGS.MD` holds the mirrored issue number
+whichever forge holds the issue; files headed `GH Issue` read the same, and the header is left as it is. A deployment serves one forge: every project in its manifest must live on it, listed by its https URL (the service
 authenticates with `GIT_TOKEN` over https; a bare ssh alias such as `forge:owner/repo.git` would be read as a local path).
 
 ### Roles in hub mode

@@ -5,7 +5,7 @@ PROJECT_DIR="${PROJECT_DIR:-/project}"
 
 # Never let git fall back to an interactive credential prompt: this container is
 # headless (and runs as an arbitrary host UID with no /etc/passwd entry), so a
-# prompt just dies with "could not read Username for 'https://github.com': No
+# prompt just dies with "could not read Username for 'https://<forge host>': No
 # such device or address" and takes the content-sync push down with it. Fail
 # fast and loud instead.
 export GIT_TERMINAL_PROMPT=0

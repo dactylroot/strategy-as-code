@@ -16,7 +16,7 @@ from .routers import pages, api
 from .routers import auth_router
 from .auth import is_authenticated, enabled as auth_enabled
 from . import git_sync
-from . import github_issues
+from . import forge_issues
 from .forge import get_forge
 from . import hub_identity
 from . import overview
@@ -42,9 +42,9 @@ def _periodic_sync_loop() -> None:
     while True:
         time.sleep(max(settings.git_sync_poll_seconds, 5))
         try:
-            if settings.github_repo:
-                github_issues.create_missing_issues()
-                github_issues.close_resolved_issues()
+            if settings.forge_repo:
+                forge_issues.create_missing_issues()
+                forge_issues.close_resolved_issues()
         except Exception:
             logger.exception("periodic GitHub issue sync failed; continuing")
         try:
@@ -56,7 +56,7 @@ def _periodic_sync_loop() -> None:
 
 @asynccontextmanager
 async def _lifespan(_app: FastAPI):
-    if settings.git_sync_enabled or settings.github_repo:
+    if settings.git_sync_enabled or settings.forge_repo:
         threading.Thread(target=_periodic_sync_loop, daemon=True).start()
     stop = threading.Event()
     registry = scope.get_registry()

@@ -87,7 +87,7 @@ def test_an_api_failure_raises(github_project):
         pr.ensure_pull_request(project, "main", ["x"], client)
 
 
-def test_enabled_needs_branch_mode_token_and_a_github_repo(branch_project, monkeypatch):
+def test_enabled_needs_branch_mode_token_and_a_forge_repo(branch_project, monkeypatch):
     _, project = branch_project
     monkeypatch.setenv("GIT_TOKEN", "t")
     assert not pr.enabled(project)                                  # a local path

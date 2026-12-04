@@ -9,7 +9,7 @@
 
 ## Closed
 
-| ID | Title | Notes | Resolved In | GH Issue |
+| ID | Title | Notes | Resolved In | Issue |
 |----|-------|-------|--------------|----------|
 | 3 | Next Release column showed wrong version |  | 0.2.0 |  |
 | 4 | Live features missing from Next Release after sub-area ships |  | 0.2.0 |  |

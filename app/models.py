@@ -1,7 +1,7 @@
 from __future__ import annotations
 from enum import Enum
 from typing import Literal
-from pydantic import BaseModel, computed_field
+from pydantic import AliasChoices, BaseModel, Field, computed_field
 
 
 class FeatureStatus(str, Enum):
@@ -244,9 +244,14 @@ class BugItem(BaseModel):
     fix_version: str | None = None
     owner: str | None = None
     uat_confirmed: bool = False
-    gh_issue: str | None = None  # GitHub issue number, e.g. "42" - one-way mirror, never read back
+    issue: str | None = Field(None, validation_alias=AliasChoices("issue", "gh_issue"))  # forge issue number, e.g. "42" - one-way mirror, never read back
     created_at: str | None = None   # ISO date - stamped once when the bug is first filed
     last_updated: str | None = None  # ISO date - bumped on every field-level edit
+
+    @property
+    def gh_issue(self) -> str | None:
+        """The field's old name."""
+        return self.issue
 
 
 class ClosedBug(BaseModel):
@@ -254,9 +259,14 @@ class ClosedBug(BaseModel):
     title: str
     notes: str = ""
     resolved_in: str = ""
-    gh_issue: str | None = None
+    issue: str | None = Field(None, validation_alias=AliasChoices("issue", "gh_issue"))
     created_at: str | None = None
     last_updated: str | None = None
+
+    @property
+    def gh_issue(self) -> str | None:
+        """The field's old name."""
+        return self.issue
 
 
 class BugDoc(BaseModel):

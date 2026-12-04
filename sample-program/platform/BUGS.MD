@@ -8,5 +8,5 @@
 
 ## Closed
 
-| ID | Title | Notes | Resolved In | GH Issue |
+| ID | Title | Notes | Resolved In | Issue |
 |----|-------|-------|-------------|----------|
