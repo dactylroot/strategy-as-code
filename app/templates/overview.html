@@ -107,9 +107,11 @@
   {% if manifest_error %}<p class="bad">The program manifest could not be reloaded; showing the last good list of projects: {{ manifest_error }}</p>{% endif %}
   {% if initiatives_error %}<p class="bad">Program initiatives could not be read: {{ initiatives_error }}</p>{% endif %}
   {% if initiatives or can_manage %}
-  {% set active = initiatives | rejectattr('status', 'equalto', 'Complete') | list %}
-  {% set drafts = initiatives | selectattr('status', 'equalto', 'Draft') | list %}
-  {% set finished = initiatives | selectattr('status', 'equalto', 'Complete') | list %}
+  {% set program_inis = initiatives | selectattr('declared') | list %}
+  {% set local = initiatives | rejectattr('declared') | rejectattr('status', 'equalto', 'Complete') | list %}
+  {% set active = program_inis | rejectattr('status', 'equalto', 'Complete') | list %}
+  {% set drafts = program_inis | selectattr('status', 'equalto', 'Draft') | list %}
+  {% set finished = program_inis | selectattr('status', 'equalto', 'Complete') | list %}
   {% macro ini_form(i=none) %}
     {% set asked = {} %}{% if i %}{% for a in i.asks %}{% set _ = asked.update({a.project: a.text}) %}{% endfor %}{% endif %}
     <form{% if not i %} id="newini"{% endif %} class="ini-form" autocomplete="off"{% if i %} data-name="{{ i.name }}"{% endif %}>
@@ -132,10 +134,10 @@
         <span class="ini-msg muted" role="status"></span></div>
     </form>
   {% endmacro %}
-  {% macro ini_row(i, hide=false) %}
-    <details class="ini"{% if hide %} hidden data-done{% endif %} data-ini="{{ i.name }}">
+  {% macro ini_row(i, hide=false, local=false) %}
+    <details class="ini"{% if hide %} hidden data-done{% endif %}{% if local %} hidden data-local{% endif %} data-ini="{{ i.name }}">
       <summary>
-        <span class="ini-name">{{ i.name }} <span class="muted">({{ i.kind }}{% if i.status == 'Planned' %} &middot; planned{% elif i.status == 'Draft' %} &middot; draft{% endif %}{% if i.owner %} &middot; {{ i.owner }}{% endif %})</span></span>
+        <span class="ini-name">{{ i.name }} <span class="muted">({{ i.kind }}{% if i.status == 'Planned' %} &middot; planned{% elif i.status == 'Draft' %} &middot; draft{% endif %}{% if not i.declared %} &middot; {{ i.merged_from | join(', ') }} roadmap{% endif %}{% if i.owner %} &middot; {{ i.owner }}{% endif %})</span></span>
         {% if i.status == 'Draft' %}
         <span class="muted ini-bar">draft &middot; no features yet</span>
         <b class="ini-count muted">&ndash;</b>
@@ -338,7 +340,8 @@
     <span class="muted" id="ps-count" role="status"></span>
   </div>
   <div class="tools">
-    <span class="muted">{{ (active | length) - (drafts | length) }} in progress or planned{% if drafts %}, {{ drafts | length }} draft{{ '' if drafts | length == 1 else 's' }} below{% endif %}. Initiatives with the same name in several projects are combined.</span>
+    <span class="muted">{{ (active | length) - (drafts | length) }} in progress or planned{% if drafts %}, {{ drafts | length }} draft{{ '' if drafts | length == 1 else 's' }} below{% endif %}.</span>
+    {% if local %}<button type="button" class="btn btn-ghost" id="toggle-local" aria-expanded="false">Show project roadmaps ({{ local | length }})</button>{% endif %}
     {% if finished %}<button type="button" class="btn btn-ghost" id="toggle-done" aria-expanded="false">Show completed ({{ finished | length }})</button>{% endif %}
   </div>
   {% if can_manage %}
@@ -349,6 +352,7 @@
   {% endif %}
   <div class="inis">
     {% for i in active %}{{ ini_row(i) }}{% else %}<p class="muted" style="padding:10px 12px;margin:0">No initiatives in progress.</p>{% endfor %}
+    {% for i in local %}{{ ini_row(i, local=true) }}{% endfor %}
     {% for i in finished %}{{ ini_row(i, true) }}{% endfor %}
   </div>
   <p class="muted" id="ps-none" hidden>No initiatives match.</p>
@@ -377,11 +381,12 @@
         function apply() {
           var ws = qBox.value.toLowerCase().split(/\s+/).filter(Boolean), who = whoBox.value.trim().toLowerCase(), active = ws.length > 0 || !!who;
           var doneShown = !!td && td.getAttribute('aria-expanded') === 'true', shown = 0;
+          var tl = document.getElementById('toggle-local'), localShown = !!tl && tl.getAttribute('aria-expanded') === 'true';
           document.querySelectorAll('.prog .inis details.ini').forEach(function (d) {
             var i = byName[d.dataset.ini], hits = [];
             d.querySelectorAll('li[data-ref]').forEach(function (li) { li.classList.remove('hit', 'dim'); });
             if (!active || !i) {
-              d.hidden = d.hasAttribute('data-done') && !doneShown;
+              d.hidden = (d.hasAttribute('data-done') && !doneShown) || (d.hasAttribute('data-local') && !localShown);
               if (d.dataset.auto) { d.open = false; delete d.dataset.auto; }
               shown += d.hidden ? 0 : 1; return;
             }
@@ -430,6 +435,13 @@
         window.programSearchApply = apply;
         apply();
       })();
+      var tl = document.getElementById('toggle-local');
+      if (tl) tl.addEventListener('click', function () {
+        var open = tl.getAttribute('aria-expanded') !== 'true';
+        tl.setAttribute('aria-expanded', open ? 'true' : 'false');
+        tl.textContent = (open ? 'Hide' : 'Show') + ' project roadmaps (' + document.querySelectorAll('.prog .inis details.ini[data-local]').length + ')';
+        if (window.programSearchApply) window.programSearchApply();
+      });
       if (td) td.addEventListener('click', function () {
         var open = td.getAttribute('aria-expanded') !== 'true';
         td.setAttribute('aria-expanded', open ? 'true' : 'false');

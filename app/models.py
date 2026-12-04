@@ -24,6 +24,7 @@ class Feature(BaseModel):
     flagged: bool = False
     owner: str | None = None
     uat_confirmed: bool = False
+    internal: bool = False          # Audience column `internal`: technical work hidden from contributors and the changelog
     created_at: str | None = None   # ISO date - stamped once when the row is first added
     last_updated: str | None = None  # ISO date - bumped on every field-level edit
 
@@ -308,6 +309,7 @@ class FeatureUpdate(BaseModel):
     flagged: bool | None = None
     owner: str | None = None
     uat_confirmed: bool | None = None
+    internal: bool | None = None
     # With status Released: the changelog entry this release adds to ABOUT.MD (see app/releases.py)
     release_summary: str | None = None       # what the feature means for users (default: its name)
     release_headline: str | None = None      # what changed for users: required when the release is minor or major
@@ -336,6 +338,7 @@ class NewFeature(BaseModel):
     value: int | None = None
     effort: int | None = None
     notes: str = ""
+    internal: bool = False
 
 
 class RoadmapUpdate(BaseModel):

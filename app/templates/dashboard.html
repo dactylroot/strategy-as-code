@@ -295,6 +295,7 @@ details[open] .chevron { transform: rotate(90deg); }
          data-stage="{{ f.stage }}"
          data-raw-status="{{ f.status.value }}"
          data-flagged="{{ f.flagged | lower }}"
+         data-internal="{{ f.internal | lower }}"
          data-owner="{{ f.owner or '' }}"
          data-uat-confirmed="{{ f.uat_confirmed | lower }}"
          data-created-at="{{ f.created_at or '' }}"
@@ -357,6 +358,7 @@ details[open] .chevron { transform: rotate(90deg); }
                   {% if feature.value %}data-value="{{ feature.value }}"{% endif %}
                   {% if feature.effort %}data-effort="{{ feature.effort }}"{% endif %}
                   data-flagged="{{ feature.flagged | lower }}"
+                  data-internal="{{ feature.internal | lower }}"
                   data-owner="{{ feature.owner or '' }}"
                   data-uat-confirmed="{{ feature.uat_confirmed | lower }}"
                   data-created-at="{{ feature.created_at or '' }}"

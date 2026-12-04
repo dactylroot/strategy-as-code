@@ -4,6 +4,7 @@
     data-notes="{{ feature.notes }}"
     data-stage="{{ feature.status.value }}"
     data-flagged="{{ feature.flagged | lower }}"
+    data-internal="{{ feature.internal | lower }}"
     data-owner="{{ feature.owner or '' }}"
     data-uat-confirmed="{{ feature.uat_confirmed | lower }}"
     data-created-at="{{ feature.created_at or '' }}"

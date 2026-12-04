@@ -7,6 +7,7 @@
      data-stage="{{ item.status.value }}"
      data-raw-status="{{ item.status.value }}"
      data-flagged="{{ item.flagged | lower }}"
+     data-internal="{{ item.internal | lower }}"
      data-owner="{{ item.owner or '' }}"
      data-uat-confirmed="{{ item.uat_confirmed | lower }}"
      data-created-at="{{ item.created_at or '' }}"

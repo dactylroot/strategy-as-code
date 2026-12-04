@@ -45,6 +45,15 @@ def _heal_unterminated(buf: list[str]) -> tuple[str, int]:
 
 
 _DATE_CELL = re.compile(r"\d{4}-\d{2}-\d{2}")
+# The Audience column (12th): blank or `user` is user-facing, `internal` is technical work users never see.
+_AUDIENCE_WORDS = ("", "user", "internal")
+AUDIENCE_COL = 11
+
+
+def _is_internal(cells: list[str]) -> bool:
+    return len(cells) > AUDIENCE_COL and cells[AUDIENCE_COL].strip().lower() == "internal"
+
+
 _NAME_CELL = re.compile(r"[A-Z][\w'.-]*(?: [A-Z][\w'.-]*){0,3}")
 
 
@@ -54,7 +63,9 @@ def _tail_ok(cells: list[str]) -> bool:
     flag = cells[6].lower() if len(cells) > 6 else ""
     owner = cells[7] if len(cells) > 7 else ""
     uat = cells[8].lower() if len(cells) > 8 else ""
-    return (len(cells) <= 11
+    audience = cells[11].lower() if len(cells) > 11 else ""
+    return (len(cells) <= 12
+            and audience in _AUDIENCE_WORDS
             and flag in ("", "gap", "flagged", "true", "false", "yes", "no")
             and (not owner or ("@" in owner and " " not in owner)
                  or (" " not in owner and len(owner) <= 30 and not _DATE_CELL.fullmatch(owner) and not owner[0].isdigit())
@@ -261,6 +272,7 @@ def _parse_text(text: str) -> ProductDoc:
                 features.append(Feature(wbs=wbs_code, name=feat_name, status=status,
                                         value=value, effort=effort, notes=notes,
                                         flagged=flagged, owner=owner, uat_confirmed=uat_confirmed,
+                                        internal=_is_internal(cells),
                                         created_at=created_at, last_updated=last_updated))
 
             sub_areas.append(WBSSubArea(wbs_prefix=sub_prefix, title=sub_title, features=features))
@@ -453,6 +465,8 @@ def _set_feature_trailing_cell(text: str, wbs: str, index: int, value: str) -> s
         while len(cells) <= index:
             cells.append("")
         cells[index] = value
+        while len(cells) > AUDIENCE_COL and not cells[-1]:
+            cells.pop()             # a blank Audience is the default; leave no empty cell for it
         if not any(cells[6:]):
             cells = cells[:6]
         return "| " + " | ".join(cells) + " |"
@@ -472,6 +486,38 @@ def transform_feature_flagged(text: str, wbs: str, flagged: bool) -> str:
 def transform_feature_owner(text: str, wbs: str, owner: str | None) -> str:
     """Set or clear the Owner (8th column) on a feature row."""
     text = _set_feature_trailing_cell(text, wbs, 7, _cell_text(owner or ""))
+    return _touch_last_updated(text, wbs)
+
+
+def _ensure_audience_header(text: str, wbs: str) -> str:
+    """Widen the header of the table holding `wbs` to name the Audience column, so the 12th cell renders as a
+    column on a forge and not as a stray cell. Columns the header lacks before it are named too."""
+    lines = text.split("\n")
+    row = next((i for i, l in enumerate(lines) if l.startswith(f"| {wbs} |")), None)
+    if row is None:
+        return text
+    head = row
+    while head > 0 and not lines[head].lstrip().lower().startswith("| wbs |"):
+        head -= 1
+        if not lines[head].startswith("|"):
+            return text
+    if head + 1 >= len(lines):
+        return text
+    names = [c.strip() for c in lines[head].strip().split("|")[1:-1]]
+    if len(names) > AUDIENCE_COL:
+        return text
+    full = [c.strip() for c in _SUB_TABLE_HEADER.split("\n")[0].split("|")[1:-1]]
+    names += full[len(names):AUDIENCE_COL + 1]
+    lines[head] = "| " + " | ".join(names) + " |"
+    lines[head + 1] = "| " + " | ".join("-" * max(3, len(n)) for n in names) + " |"
+    return "\n".join(lines)
+
+
+def transform_feature_audience(text: str, wbs: str, internal: bool) -> str:
+    """Mark a feature internal (technical work users never see) or user-facing (the default: the column is blank)."""
+    text = _set_feature_trailing_cell(text, wbs, AUDIENCE_COL, "internal" if internal else "")
+    if internal:
+        text = _ensure_audience_header(text, wbs)
     return _touch_last_updated(text, wbs)
 
 
@@ -566,12 +612,14 @@ def transform_add_feature(text: str, req: NewFeature, *, created_at: str | None 
     created_at_col = created_at or date.today().isoformat()
     last_updated_col = date.today().isoformat()
     new_row = (f"| {new_wbs} | {encoded_name} | {req.status.value} | {v_str} | {e_str} | {encoded_notes} | "
-               f" | {req.owner or ''} |  | {created_at_col} | {last_updated_col} |")
+               f" | {req.owner or ''} |  | {created_at_col} | {last_updated_col} |" + (" internal |" if req.internal else ""))
     insert_pos = sub_m.end() + last_row_m.end()
     new_text = text[:insert_pos] + "\n" + new_row + text[insert_pos:]
+    if req.internal:
+        new_text = _ensure_audience_header(new_text, new_wbs)
     return new_text, Feature(
         wbs=new_wbs, name=encoded_name, status=req.status, notes=encoded_notes,
-        value=req.value, effort=req.effort, owner=req.owner,
+        value=req.value, effort=req.effort, owner=req.owner, internal=req.internal,
         created_at=created_at_col, last_updated=last_updated_col,
     )
 
@@ -646,7 +694,7 @@ def transform_move_feature(text: str, wbs: str, target_prefix: str) -> tuple[str
     text = re.sub(r"\n{3,}", "\n\n", text)
     text, moved = transform_add_feature(text, NewFeature(
         wbs_prefix=target_prefix, name=feat_name, status=status,
-        value=value, effort=effort, notes=feat_notes, owner=owner,
+        value=value, effort=effort, notes=feat_notes, owner=owner, internal=_is_internal(cells),
     ), created_at=created_at)
     if flagged:
         text = transform_feature_flagged(text, moved.wbs, True)
@@ -657,8 +705,8 @@ def transform_move_feature(text: str, wbs: str, target_prefix: str) -> tuple[str
 
 # ── The first two levels of the WBS: areas (`### 1. Title`) and sub-areas (`#### 1.1 Title`) ──────────────
 
-_SUB_TABLE_HEADER = ("| WBS | Feature | Status | Value | Effort | Notes | Flag | Owner | UAT Confirmed | Created At | Last Updated |\n"
-                     "| --- | ------- | ------ | ----- | ------ | ----- | ---- | ----- | -------------- | ---------- | ------------ |")
+_SUB_TABLE_HEADER = ("| WBS | Feature | Status | Value | Effort | Notes | Flag | Owner | UAT Confirmed | Created At | Last Updated | Audience |\n"
+                     "| --- | ------- | ------ | ----- | ------ | ----- | ---- | ----- | -------------- | ---------- | ------------ | -------- |")
 
 
 def _structure_title(raw: str, what: str) -> str:

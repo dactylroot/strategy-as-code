@@ -71,8 +71,9 @@ def test_a_draft_is_written_to_the_manifest_and_listed_with_its_asks(client, pro
 def test_drafts_are_listed_after_the_working_initiatives_with_their_asks(client, prog):
     client.post("/api/program/initiatives", json=DRAFT, headers=H)
     page = client.get("/p").text
-    mine, working = page.index('ini-name">Search Overhaul'), page.index('ini-name">Reporting Push')
-    assert working < mine                                        # drafts sit at the bottom of the list
+    mine, local = page.index('ini-name">Search Overhaul'), page.index('ini-name">Reporting Push')
+    assert mine < local                                          # a project-only initiative is not a program one
+    assert 'hidden data-local data-ini="Reporting Push"' in page and "Show project roadmaps (1)" in page
     row = page[mine:page.index("</details>", mine)]
     assert "draft" in row and "alpha drafted" in row and "beta drafted" in row
     assert "Goal:</b> Find things." in row and "Index API" in row and "waits on alpha" in row
@@ -282,8 +283,8 @@ def test_initiative_links_open_the_projects_own_planning_pages(client, prog):
     assert 'href="/p/alpha/inbox"' in row           # sent: the task is waiting in alpha's inbox
     assert 'href="/p/beta/dashboard"' in row        # drafted: nothing in beta yet, so its portal
     assert 'href="#alpha"' not in row and 'href="#beta"' not in row
-    working = page[page.index('ini-name">Reporting Push'):page.index('ini-name">Search Overhaul')]
-    body = working.split("</summary>", 1)[1]
+    local = page[page.index('ini-name">Reporting Push'):]
+    body = local.split("</summary>", 1)[1].split("</details>", 1)[0]
     assert "/roadmap?initiative=Reporting%20Push" in body and "/features?q=" in body and 'href="#' not in body
 
 

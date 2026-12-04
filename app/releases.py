@@ -196,8 +196,13 @@ def record_release(about_text: str, product: ProductDoc, wbs: str, *, today: str
 
 
 def release_in_texts(product_before: str, product_after: str, about_text: str, wbs: str, **kw) -> ReleaseResult | None:
-    """None when `wbs` was already Released before the change (nothing new to record), else the release for the PRODUCT.MD texts."""
+    """None when `wbs` was already Released before the change, or is internal and completes no initiative (nothing to record for
+    users), else the release for the PRODUCT.MD texts."""
     before = _features(product_parser._parse_text(product_before)).get(wbs)
     if before is not None and before[0].status == FeatureStatus.released:
         return None
-    return record_release(about_text, product_parser._parse_text(product_after), wbs, **kw)
+    after = product_parser._parse_text(product_after)
+    now = _features(after).get(wbs)
+    if now is not None and now[0].internal and not completed_by(about_parser._parse_text(about_text), after, wbs):
+        return None     # internal work has nothing for users; it is recorded only when it completes an initiative
+    return record_release(about_text, after, wbs, **kw)

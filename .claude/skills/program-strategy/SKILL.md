@@ -99,8 +99,11 @@ $S feature score  3.1.1 ""              # clear the value (and effort); "-" also
 $S feature decline 3.1.1 --reason "Covered by 1.1.4"   # retire it: status Declined, score cleared, reason leads the notes; out of every progress count, row kept
 $S feature reinstate 3.1.1              # undo a decline: back to Idea, unscored; the reason stays in the notes as history
 $S feature add    3.1 "Feature name" --value 8 --notes "..."   # sub-area prefix; the next WBS code is assigned and printed
+$S feature add    3.1 "Contract tests" --internal              # technical work users never see (see Audience)
+$S feature audience 3.1.1 internal                             # or `user` (the default): who the feature is for
 $S feature rename 3.1.1 "New name"      # name only; the WBS code, status, scores and every reference to the code stay
-$S feature initiative 3.1.1 "Search Overhaul" [--major]   # list it under an initiative in ABOUT.MD (created, Minor unless --major, if missing); additive, notes any other initiative it is in
+$S feature initiative 3.1.1 "Search Overhaul"            # list it under an existing initiative (this project's or the program's); additive, notes any other initiative it is in
+$S feature initiative 3.1.1 "Search Overhaul" --create [--major]   # start a new project initiative: only when the user asks for one (see Initiatives are for stakeholders)
 $S feature initiative 3.1.1 "Search Overhaul" --remove    # take it out again
 $S feature move   3.1.1 4.2             # new WBS code; initiative bullets and bug WBS refs in this project follow it
 $S structure show                       # areas and sub-areas with feature counts
@@ -128,6 +131,14 @@ $S bug close  12 --resolved-in 0.4.2    # only after UAT confirms the fix
 - Run `$S merge-driver install` once in a clone (and commit the `.gitattributes` lines it adds) so that merging branches combines PRODUCT.MD and BUGS.MD row by row instead of conflicting.
 - Do not regenerate the WBS chart as part of these changes; `--chart` exists, but only use it when the user asks.
 
+**Initiatives are for stakeholders.** An initiative is an outcome someone outside the team asked for or will judge, with a Goal, Success criteria and an Owner. It is what leadership and stakeholders read on the program overview, and where they propose new work, so keep the list short:
+
+- **Never create an initiative to organise your own work.** Group internal work by WBS sub-area; that is what the structure is for. `feature initiative` refuses an unknown name, and `--create` is only for when the user asks for that initiative.
+- **Do not create one to get a version bump.** Use `--minor` / `--major` on the release instead.
+- **Keep about six active.** Before proposing a new initiative, suggest finishing, folding or removing an open one. When asked what to work on, favour features that close an open initiative.
+- **Declare it in `PROGRAM.MD`.** The program overview lists only declared initiatives; one that exists only in a project's ABOUT.MD shows under *Show project roadmaps* (and `initiative list --local`), not in the stakeholder list.
+- **When an initiative has no stakeholder,** offer to remove it: `feature initiative <code> "<name>" --remove` for each member. The features stay where they are in the WBS.
+
 **Program initiatives.** An initiative that spans projects lives in the `## Initiatives` section of `PROGRAM.MD`. Its heading is `### Name (Major)` or `### Name (Minor)`, and `, Draft` after the size marks one that is still being planned: `### Search Overhaul (Major, Draft)`. Under the heading:
 
 ```markdown
@@ -141,12 +152,12 @@ Not: gamma
 - alpha:1.2.1
 ```
 
-`Goal:` and `Success:` describe it. `Ask <project>: hint` names a project that is asked to plan its part (the hint is a note, not a feature). `Aliases:` folds another name into this initiative, `Not: <project>` keeps that project's same-named initiative separate, and `- project:WBS` lists a feature that is already a member. Initiatives with the same name in several projects' ABOUT.MD are one initiative by default. A Draft with no features shows last on the overview; once a project has features under it, it reads Planned.
+`Goal:` and `Success:` describe it. `Ask <project>: hint` names a project that is asked to plan its part (the hint is a note, not a feature). `Aliases:` folds another name into this initiative, `Not: <project>` keeps that project's same-named initiative separate, and `- project:WBS` lists a feature that is already a member. Initiatives with the same name in several projects' ABOUT.MD are one initiative by default, and a declared initiative takes in the same-named ones from projects. A Draft with no features shows last on the overview; once a project has features under it, it reads Planned.
 
 Work on them with the CLI (these change the manifest, not a project; `$S initiative send` and `$S initiative list` read every member project):
 
 ```bash
-$S initiative list [--all]                       # in progress, planned and draft; --all adds completed ones
+$S initiative list [--all] [--local]             # declared: in progress, planned and draft; --all adds completed ones, --local adds project-only ones
 $S initiative add "Search Overhaul" --major --goal "..." --success "..." --ask alpha="Index API" --ask beta
 $S initiative set "Search Overhaul" --goal "..." [--minor] [--ask p=hint ...] [--clear-asks] [--publish]
 $S initiative remove "Search Overhaul"
@@ -215,7 +226,7 @@ Stakeholder and leadership-facing product overview. The canonical registry for a
 ```
 The second row above displays as **Scored** in the UI and skill output, even though the Status column literally says `Idea` - see Feature Lifecycle. Value and Effort columns are optional - leave both blank on a bare, undescribed idea. Effort can also be left blank even when Value is set - it defaults to 5 for the priority score.
 
-**Optional trailing columns** extend the same row past Notes, in this fixed order - `Flag`, then `Owner`, then `UAT Confirmed`:
+**Optional trailing columns** extend the same row past Notes, in this fixed order - `Flag`, `Owner`, `UAT Confirmed`, `Created At`, `Last Updated`, then `Audience`:
 ```markdown
 | WBS | Feature | Status | Value | Effort | Notes | Flag | Owner | UAT Confirmed |
 | --- | ------- | ------ | ----- | ------ | ----- | ---- | ----- | -------------- |
@@ -226,6 +237,8 @@ You only need as many trailing columns as you're using - a row can stop right af
 - **Flag** - boolean gap/concern tag on the feature itself, independent of Status (see Feature Lifecycle). Literal on-disk value is `gap` when set (also accepted on read: `flagged`, `true`), blank when clear.
 - **Owner** - free-text name/handle of whoever owns UAT sign-off for this feature. Optional; leave blank if unassigned. Same purpose as BUGS.MD's Owner column.
 - **UAT Confirmed** - `Yes` once a human has verified a `Live` feature in production/staging - the signal that it's ready for a human to advance it to `Released`. Leave blank until then; setting it does not itself change Status. Same semantics as BUGS.MD's UAT Confirmed.
+- **Created At / Last Updated** - ISO dates the tools stamp; never edit them.
+- **Audience** - blank (or `user`) for a feature users will recognise, `internal` for technical work they never see: contracts, schemas, tests, infrastructure, migrations, refactors. Set it with `feature add --internal` or `feature audience <code> internal`. An internal feature is hidden from contributors (Power Users) on the Features page and its duplicate suggestions; their Bugs page hides bugs filed against it unless they reported them; its release adds no changelog entry unless it completes an initiative. It still counts toward initiative and sub-area progress. Mark the features you add for your own technical work as internal; leave user-facing the default.
 
 **Strikethrough convention:** Use `~~text~~ 🎆` on a Product Scope item once every feature in its sub-area is Live or Released. Apply it per sub-area item, never per feature; `structure check` reports an item that is ticked too early or not yet ticked.
 
@@ -252,7 +265,7 @@ The changelog is the ledger. Releasing a feature (`Released`, the human UAT step
 - An initiative bumps the version once: the entry records the initiatives it completed (`<!-- completes: Name -->`). Initiatives complete when every non-declined member is Live or Released; a member in another project (`project:1.2.3`) is not known here, so it keeps its initiative open.
 - **A minor or major release must say why.** Give `--headline "..."` (the web API's `release_headline`): one or two sentences, in the words of a user of the product, about what changed for them. The command refuses without it and commits nothing. A patch needs no headline.
 - Each feature is a bullet under its WBS sub-area label in the entry (`**3.1 Course views**`): `--summary "..."` is the user-facing sentence (default: the feature's name), so write it for users, not developers.
-- `--no-changelog` releases a row with nothing for users (an internal change); it adds no entry and no version.
+- `--no-changelog` releases a row with nothing for users (an internal change); it adds no entry and no version. An internal feature (Audience `internal`) is released this way automatically, unless it completes an initiative.
 - Releasing a row that is already Released records nothing more. An open entry headed `## 0.6.0 (in progress)` keeps its version and takes the release. All product scope complete is 1.0.0.
 - Do not pre-assign version numbers to initiatives or edit versions by hand; the entry is rewritten from its parts on each release the same day, so keep hand edits to the bug-fix list.
 
@@ -278,7 +291,8 @@ Each `### ` heading under `## Initiatives` names one initiative and tags it
 `(Major)` or `(Minor)`. Its body lists the WBS codes of member features - not
 sub-area labels; an Initiative groups individual features regardless of
 which sub-area they belong to. An Initiative completes once every listed
-feature reaches Live/Released.
+feature reaches Live/Released. Add one here only for a stakeholder outcome
+(see Initiatives are for stakeholders), and declare it in `PROGRAM.MD`.
 
 ### README.MD
 

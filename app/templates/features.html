@@ -301,6 +301,7 @@
                  data-owner="{{ item.owner or '' }}"
                  data-uat-confirmed="{{ item.uat_confirmed | lower }}"
                  data-flagged="{{ item.flagged | lower }}"
+                 data-internal="{{ item.internal | lower }}"
                  data-created-at="{{ item.created_at or '' }}"
                  data-last-updated="{{ item.last_updated or '' }}"
                  onclick="openFeaturePanelFromEl(this)">
@@ -357,6 +358,7 @@
                  data-owner="{{ item.owner or '' }}"
                  data-uat-confirmed="{{ item.uat_confirmed | lower }}"
                  data-flagged="{{ item.flagged | lower }}"
+                 data-internal="{{ item.internal | lower }}"
                  data-created-at="{{ item.created_at or '' }}"
                  data-last-updated="{{ item.last_updated or '' }}"
                  onclick="openFeaturePanelFromEl(this)">
@@ -531,6 +533,7 @@ function onFeatureSearch(q) {
     el.dataset.stage = f.status;
     el.dataset.rawStatus = f.raw_status;
     el.dataset.flagged = f.flagged ? 'true' : 'false';
+    el.dataset.internal = f.internal ? 'true' : 'false';
     el.dataset.uatConfirmed = f.uat_confirmed ? 'true' : 'false';
     if (f.value)  el.dataset.value  = f.value;
     if (f.effort) el.dataset.effort = f.effort;

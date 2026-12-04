@@ -106,6 +106,8 @@ def patch_feature(wbs: str, body: FeatureUpdate, request: Request):
             text = product_parser.transform_feature_owner(text, wbs, body.owner)
         if body.uat_confirmed is not None:
             text = product_parser.transform_feature_uat(text, wbs, body.uat_confirmed)
+        if body.internal is not None:
+            text = product_parser.transform_feature_audience(text, wbs, body.internal)
         return text
 
     releasing = body.status == FeatureStatus.released and not body.no_changelog

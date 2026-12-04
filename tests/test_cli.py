@@ -421,7 +421,12 @@ def test_feature_initiative_add_create_and_remove(manifest, origin, capsys):
     assert main(base + ["feature", "initiative", "1.2.1", "auth push"]) == 0   # existing, matched ignoring case
     about = remote(origin, "ABOUT.MD")
     assert "### Auth Push (Major)" in about and "- 1.2.1" in about and "- other:1.1.1" in about
-    assert main(base + ["feature", "initiative", "1.2.1", "Reporting Pack", "--major"]) == 0
+    capsys.readouterr()
+    before = run_git(origin, ["rev-parse", "main"])
+    assert main(base + ["feature", "initiative", "1.2.1", "Reporting Pack", "--major"]) == 1   # unknown: not created
+    assert "--create" in capsys.readouterr().err
+    assert run_git(origin, ["rev-parse", "main"]) == before
+    assert main(base + ["feature", "initiative", "1.2.1", "Reporting Pack", "--major", "--create"]) == 0
     out = capsys.readouterr().out
     assert "also listed under: Auth Push" in out
     assert "### Reporting Pack (Major)" in remote(origin, "ABOUT.MD")

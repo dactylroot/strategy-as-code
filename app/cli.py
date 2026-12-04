@@ -210,17 +210,23 @@ def build_parser() -> argparse.ArgumentParser:
     fa.add_argument("--status", choices=["idea", "in-progress"], default="idea")
     fa.add_argument("--value", type=int); fa.add_argument("--effort", type=int)
     fa.add_argument("--notes", default=""); fa.add_argument("--owner")
+    fa.add_argument("--internal", action="store_true",
+                    help="technical work users never see: hidden from contributors, and its release adds no changelog entry")
+    au = feature.add_parser("audience", help="mark a feature internal (hidden from contributors and the changelog) or user-facing")
+    au.add_argument("wbs"); au.add_argument("audience", choices=["internal", "user"])
     fm = feature.add_parser("move", help="move a feature to another sub-area (it gets a new WBS code)")
     fm.add_argument("wbs"); fm.add_argument("target_prefix")
     n = feature.add_parser("notes"); n.add_argument("wbs"); n.add_argument("text")
     rn = feature.add_parser("rename", help="change a feature's name; its WBS code and everything that cites the code are untouched")
     rn.add_argument("wbs"); rn.add_argument("name")
-    fi = feature.add_parser("initiative", help="list a feature under an initiative in ABOUT.MD (created if missing); --remove takes it out")
+    fi = feature.add_parser("initiative", help="list a feature under an existing initiative in ABOUT.MD (--create to start one); --remove takes it out")
     fi.add_argument("wbs"); fi.add_argument("name", help="initiative name")
     fi.add_argument("--minor", dest="kind", action="store_const", const="minor", default="minor",
                     help="size of the initiative if it has to be created (default)")
     fi.add_argument("--major", dest="kind", action="store_const", const="major", help="create it as Major if it does not exist")
     fi.add_argument("--remove", action="store_true", help="take the feature out of the initiative instead")
+    fi.add_argument("--create", action="store_true",
+                    help="start the initiative in this project's ABOUT.MD when neither the project nor the program has it")
     dc = feature.add_parser("decline", help="retire a feature: nothing to build; kept in the table, out of every progress count")
     dc.add_argument("wbs"); dc.add_argument("--reason", required=True, help="why, and what covers it instead (becomes the start of its notes)")
     ri = feature.add_parser("reinstate", help="undo a decline: back to Idea, unscored; the decline reason stays in the notes")
@@ -274,6 +280,8 @@ def build_parser() -> argparse.ArgumentParser:
     ini = top.add_parser("initiative", help="program initiatives in the manifest").add_subparsers(dest="action", required=True)
     il = ini.add_parser("list")
     il.add_argument("--all", action="store_true", help="include completed initiatives")
+    il.add_argument("--local", action="store_true",
+                    help="include initiatives found only in a project's ABOUT.MD (not declared in PROGRAM.MD)")
     il.add_argument("--query", "-q", help="keep initiatives matching every word, in their own text or a member feature's")
     il.add_argument("--owner", help="keep initiatives this email (part of it) wrote or holds a feature in")
     se = ini.add_parser("search", help="search initiatives, features, open bugs and inbox items; closed bugs are not searched")
@@ -422,8 +430,11 @@ def _run_initiative(args: argparse.Namespace) -> str:
         for v in views:
             if v.status == "Complete" and not (args.all or searching):
                 continue
+            if not v.declared and not (args.local or searching):
+                continue
             progress = "draft" if v.status == "Draft" else f"{v.done}/{v.total}"
-            lines.append(f"{v.name} ({v.kind})  {v.status}  {progress}" + (f"  by {v.owner}" if v.owner else ""))
+            lines.append(f"{v.name} ({v.kind})  {v.status}  {progress}" + (f"  by {v.owner}" if v.owner else "")
+                         + ("" if v.declared else f"  [{', '.join(v.merged_from)} roadmap only]"))
             lines += [f"    asked {a['project']}: {a['state']}" + (f"  {a['text']}" if a["text"] else "") for a in v.asks]
             if v.pending:
                 lines.append(f"    requirements pending: {', '.join(v.pending)}")
@@ -508,6 +519,14 @@ def _run_pr(reg: Registry, key: str) -> str:
     return f"{key}: {'opened' if pr.created else 'refreshed'} pull request #{pr.number}: {pr.url}"
 
 
+def _safe_program_initiatives(reg: Registry) -> list:
+    """The manifest's declared initiatives, or none when it cannot be read: the check they feed only widens what is allowed."""
+    try:
+        return reg.initiatives()
+    except Exception:
+        return []
+
+
 def run(args: argparse.Namespace) -> str:
     if args.resource == "merge-driver":
         return install_merge_driver(Path(args.repo))
@@ -581,11 +600,22 @@ def run(args: argparse.Namespace) -> str:
                         return about_parser.transform_remove_from_initiative(text, args.name, args.wbs)
                     except ValueError as e:
                         raise CliError(str(e))
+                known = {same(i.name) for i in about_parser._parse_text(text).initiatives}
+                for ini in _safe_program_initiatives(reg):
+                    known |= {same(n) for n in (ini.name, *ini.aliases)}
+                if same(args.name) not in known and not args.create:
+                    raise CliError(f"no initiative named {args.name!r} in {key}'s ABOUT.MD or the program manifest. "
+                                   "An initiative is a stakeholder-facing outcome; group internal work by WBS sub-area instead. "
+                                   "Pass --create to start a new project initiative anyway")
                 return about_parser.transform_add_to_initiative(text, args.name, args.kind, [args.wbs])
 
             edits = [("PRODUCT.MD", check_exists, True), ("ABOUT.MD", assign, True)]
             summary = (f"feature {args.wbs} removed from initiative {args.name}" if args.remove
                        else f"feature {args.wbs} added to initiative {args.name}")
+        elif args.action == "audience":
+            internal = args.audience == "internal"
+            edits = [("PRODUCT.MD", lambda t: product_parser.transform_feature_audience(t, args.wbs, internal), True)]
+            summary = f"feature {args.wbs} -> {'internal' if internal else 'user-facing'}"
         elif args.action == "decline":
             _check_text("reason", args.reason)
             today = date.today().isoformat()
@@ -602,7 +632,8 @@ def run(args: argparse.Namespace) -> str:
             _check_text("feature name", args.name, single_line=True)
             _check_text("feature notes", args.notes)
             req = NewFeature(wbs_prefix=args.prefix, name=args.name, status=_FEATURE_STATUSES[args.status],
-                             value=args.value, effort=args.effort, notes=args.notes, owner=args.owner)
+                             value=args.value, effort=args.effort, notes=args.notes, owner=args.owner,
+                             internal=args.internal)
             summary = f"feature added: {args.name}"
 
             def add(text: str) -> str:

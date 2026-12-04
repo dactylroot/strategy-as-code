@@ -187,7 +187,8 @@ def _is_contributor(request: Request) -> bool:
 
 def _contributor_features(request: Request):
     product = product_parser.parse(settings.product_md)
-    features = sorted(product.all_features, key=lambda f: [int(p) if p.isdigit() else 0 for p in f.wbs.split(".")])
+    features = sorted((f for f in product.all_features if not f.internal),
+                      key=lambda f: [int(p) if p.isdigit() else 0 for p in f.wbs.split(".")])
     known = [{"label": f.name, "detail": f"{f.wbs} {f.stage}"} for f in features]
     return templates.TemplateResponse(request, "contributor_features.html", _ctx(
         request, "features", features=features, known_json=contributor.script_json(known),
@@ -197,7 +198,9 @@ def _contributor_features(request: Request):
 def _contributor_bugs(request: Request):
     email = request_email(request)
     doc = bugs_parser.parse(settings.bugs_md) if settings.bugs_md.exists() else bugs_parser._parse_text(_EMPTY_BUGS)
-    active, closed = contributor.visible_bugs(doc, inbox_lib.own_item_ids(settings.project_dir, email))
+    internal = ({f.wbs for f in product_parser.parse(settings.product_md).all_features if f.internal}
+                if settings.product_md.exists() else set())
+    active, closed = contributor.visible_bugs(doc, inbox_lib.own_item_ids(settings.project_dir, email), internal)
     known = [{"label": b.title, "detail": f"#{b.id} {b.status.value}"} for b in active]
     return templates.TemplateResponse(request, "contributor_bugs.html", _ctx(
         request, "bugs", active=active, closed=closed, known_json=contributor.script_json(known),
