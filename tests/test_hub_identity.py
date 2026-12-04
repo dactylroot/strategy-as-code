@@ -4,6 +4,7 @@ import pytest
 from app import hub_identity as hub
 from app import scope
 from app.registry import run_git
+from tests.hub_caps import caps_header
 from tests.test_project_scope import origin_of, program, remote_text  # noqa: F401
 
 HUB_URL = "http://hub/revops/internal/auth?app=strategy"
@@ -30,7 +31,7 @@ def hub_mode(monkeypatch):
                 return httpx.Response(403)
             if cookie.startswith("sid=") and ":" in cookie:
                 role, email = cookie[4:].split(":", 1)
-                return httpx.Response(200, headers={"X-User-Email": email, "X-App-Role": role})
+                return httpx.Response(200, headers={"X-User-Email": email, "X-App-Role": role, "X-Capabilities": caps_header(role)})
             return httpx.Response(401)
 
     monkeypatch.setattr(hub.httpx, "AsyncClient", FakeAsyncClient)

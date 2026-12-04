@@ -1,19 +1,18 @@
-"""Identity and roles from the RevOps hub.
+"""Identity and capabilities from the RevOps hub.
 
-In hub mode (`hub_auth_url` set) the only identity this app accepts is the
-hub's own answer to `GET /internal/auth?app=strategy`, asked by this server with
-the browser's session cookie forwarded. Headers a client sends for identity
-(`X-Host-User`, `X-User-Email`, `X-App-Role`) are ignored, so nothing depends on
-a proxy stripping them.
+In hub mode (`hub_auth_url` set) the only identity this app accepts is the hub's own answer to
+`GET /internal/auth?app=strategy`, asked by this server with the browser's session cookie forwarded, or a token the
+hub signed for an app's server (see planning_token). Headers a client sends for identity (`X-Host-User`,
+`X-User-Email`, `X-App-Role`) are ignored, so nothing depends on a proxy stripping them.
 
-Roles: viewer reads; editor reads and writes (edits, submissions, triage);
-admin also manages the program manifest: creating, changing, removing and sending program initiatives;
-contributor is a Power User of one project's app: it opens that project's Features and Bugs pages,
-submits to the inbox, and changes only its own untriaged submissions (see CONTRIBUTOR_ROUTES);
-reporter is anyone else with a grant in that app: it reports bugs and reads its own submissions, from the
-app's About page, and opens no page here (see REPORTER_ROUTES).
-The hub is asked on every request, with a few seconds of caching per cookie, so
-a revoked grant stops working within the TTL. Any hub failure denies access.
+The hub decides who holds what: it answers with a set of capabilities and this app enforces them, never interpreting
+a role name. `planning.read`, `planning.write` and `planning.manage` are the editor's: read, edit and triage, and
+manage the program manifest. The limited capabilities (`features.read`, `bugs.read.limited`, `about.read`,
+`inbox.read.own`, `inbox.submit`, `inbox.edit.own`) are what a project's contributors and reporters hold: each route
+below names the capability that opens it, so a new endpoint is closed to a person until it is listed. The `role` on an
+identity is only the hub's label for display.
+The hub is asked on every request, with a few seconds of caching per cookie, so a revoked grant stops working within
+the TTL. Any hub failure denies access.
 """
 from __future__ import annotations
 import re
@@ -26,32 +25,25 @@ from fastapi import HTTPException, Request
 
 from .config import settings
 
-ROLES = ("viewer", "editor", "admin", "contributor", "reporter")
 CACHE_SECONDS = 5.0
 _READ_ONLY_POSTS = {"/api/markdown/preview"}   # POSTs that change nothing
 
-# What a contributor may call, as (method, path below /p/<project>). Everything else is refused, so a new
-# endpoint is closed to contributors until it is listed here. Ownership of an inbox item is checked by the endpoint.
+# What a limited person may call, as (capability, method, path below /p/<project>). Everything else is refused.
+# Ownership of an inbox item is checked by the endpoint.
 _ITEM = r"[A-Za-z0-9._-]+"
-CONTRIBUTOR_ROUTES = (
-    ("GET", re.compile(r"/(features|bugs)")),
-    ("GET", re.compile(r"/api/about/html")),
-    ("GET", re.compile(r"/api/inbox/mine")),
-    ("GET", re.compile(rf"/api/inbox/{_ITEM}/screenshot")),
-    ("POST", re.compile(r"/api/inbox")),
-    ("POST", re.compile(rf"/api/inbox/{_ITEM}/screenshot")),
-    ("PATCH", re.compile(rf"/api/inbox/{_ITEM}")),
-    ("DELETE", re.compile(rf"/api/inbox/{_ITEM}")),
+LIMITED_ROUTES = (
+    ("features.read", "GET", re.compile(r"/features")),
+    ("bugs.read.limited", "GET", re.compile(r"/bugs")),
+    ("features.read", "GET", re.compile(r"/api/limited/features")),
+    ("bugs.read.limited", "GET", re.compile(r"/api/limited/bugs")),
+    ("about.read", "GET", re.compile(r"/api/about/html")),
+    ("inbox.read.own", "GET", re.compile(r"/api/inbox/mine")),
+    ("inbox.read.own", "GET", re.compile(rf"/api/inbox/{_ITEM}/screenshot")),
+    ("inbox.submit", "POST", re.compile(r"/api/inbox")),
+    ("inbox.submit", "POST", re.compile(rf"/api/inbox/{_ITEM}/screenshot")),
+    ("inbox.edit.own", "PATCH", re.compile(rf"/api/inbox/{_ITEM}")),
+    ("inbox.edit.own", "DELETE", re.compile(rf"/api/inbox/{_ITEM}")),
 )
-
-REPORTER_ROUTES = (
-    ("GET", re.compile(r"/api/about/html")),
-    ("GET", re.compile(r"/api/inbox/mine")),
-    ("GET", re.compile(rf"/api/inbox/{_ITEM}/screenshot")),
-    ("POST", re.compile(r"/api/inbox")),
-    ("POST", re.compile(rf"/api/inbox/{_ITEM}/screenshot")),
-)
-_ROUTES = {"contributor": CONTRIBUTOR_ROUTES, "reporter": REPORTER_ROUTES}
 
 _cache: dict[tuple[str, str | None, str | None], tuple[float, "Verdict"]] = {}
 
@@ -59,8 +51,9 @@ _cache: dict[tuple[str, str | None, str | None], tuple[float, "Verdict"]] = {}
 @dataclass(frozen=True)
 class Identity:
     email: str
-    role: str
+    role: str                       # the hub's label for the person's role, for display only
     view_only: bool = False         # a hub administrator viewing as this person (View As): reads only, nothing may change
+    capabilities: frozenset = frozenset()
 
     @property
     def name(self) -> str:
@@ -77,31 +70,33 @@ def enabled() -> bool:
     return bool(settings.hub_auth_url)
 
 
+def has(identity: Identity | None, capability: str) -> bool:
+    return identity is not None and capability in identity.capabilities
+
+
 def may_write(identity: Identity) -> bool:
-    return identity.role in ("editor", "admin")
+    return has(identity, "planning.write")
 
 
 def may_manage(identity: Identity) -> bool:
-    return identity.role == "admin"
+    return has(identity, "planning.manage")
 
 
 def is_contributor(identity: Identity | None) -> bool:
-    return identity is not None and identity.role == "contributor"
-
-
-def is_reporter(identity: Identity | None) -> bool:
-    return identity is not None and identity.role == "reporter"
+    """Sees the project's Features and Bugs pages in their limited form."""
+    return has(identity, "bugs.read.limited")
 
 
 def is_limited(identity: Identity | None) -> bool:
-    """Roles confined to a table of routes instead of the read/write split."""
-    return identity is not None and identity.role in _ROUTES
+    """Held to the table of routes instead of the read/write split: no right to read everything."""
+    return identity is not None and not has(identity, "planning.read")
 
 
 def route_allowed(identity: Identity, method: str, tail: str) -> bool:
-    """Whether a limited role may make this request; `tail` is the path below /p/<project>."""
+    """Whether a limited person may make this request; `tail` is the path below /p/<project>."""
     tail = tail.rstrip("/") or "/"
-    return any(method == m and pattern.fullmatch(tail) for m, pattern in _ROUTES.get(identity.role, ()))
+    return any(cap in identity.capabilities and method == m and pattern.fullmatch(tail)
+               for cap, m, pattern in LIMITED_ROUTES)
 
 
 def is_write(method: str, path: str) -> bool:
@@ -176,10 +171,11 @@ async def lookup(cookie_header: str | None, project: str | None = None, view_as:
         email = resp.headers.get("X-User-Email", "").strip().lower()
         role = resp.headers.get("X-App-Role", "").strip().lower()
         view_only = resp.headers.get("X-View-Only", "").strip() == "1"
+        caps = frozenset(c.strip() for c in resp.headers.get("X-Capabilities", "").split(",") if c.strip())
         if view_as and not (view_only and email == view_as):
             verdict = Verdict(403)
         else:
-            verdict = Verdict(200, Identity(email, role, view_only)) if email and role in ROLES else Verdict(403)
+            verdict = Verdict(200, Identity(email, role, view_only, caps)) if email and caps else Verdict(403)
     elif resp.status_code in (401, 403):
         verdict = Verdict(resp.status_code)
     else:

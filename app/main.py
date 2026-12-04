@@ -19,6 +19,7 @@ from . import git_sync
 from . import github_issues
 from .forge import get_forge
 from . import hub_identity
+from . import planning_token
 from . import overview
 from . import poller
 from . import scope
@@ -173,10 +174,28 @@ async def _limited_request(request: Request, call_next, scoped):
     return _plain(403, "Your role cannot open this page.", back=_no_access_link(path))
 
 
+async def _token_request(request: Request, call_next, scoped, token: str):
+    """A request carrying a hub-signed token (planning_token): good for the one project it names, and only the limited routes."""
+    if scoped is None:
+        return JSONResponse({"detail": "A token is good for one project's pages and API."}, status_code=403)
+    try:
+        identity = planning_token.verify(token, scoped.group(1))
+    except planning_token.TokenError as exc:
+        logger.info("planning token refused for %s: %s", request.url.path, exc)
+        return JSONResponse({"detail": "Token not accepted."}, status_code=401)
+    request.state.identity = identity
+    if identity.view_only and hub_identity.is_write(request.method, request.url.path):
+        return JSONResponse({"detail": "Viewing as someone: nothing can be changed."}, status_code=403)
+    return await _limited_request(request, call_next, scoped)
+
+
 @app.middleware("http")
 async def require_auth(request: Request, call_next):
     if hub_identity.enabled() and request.url.path not in _PUBLIC:
         m = _SCOPE_RE.match(request.url.path)   # the project the request is for, asked of the hub
+        token = request.headers.get("x-planning-token")
+        if token:    # an app's server speaking for a person, with a token the hub signed: the hub is not asked
+            return await _token_request(request, call_next, m, token)
         verdict = await hub_identity.lookup(request.headers.get("cookie"), m.group(1) if m else None,
                                             request.headers.get("x-view-as"))
         if verdict.status == 401:
