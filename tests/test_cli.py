@@ -436,6 +436,21 @@ def test_feature_initiative_add_create_and_remove(manifest, origin, capsys):
     assert "1.2.1" not in auth and "1.1.1" in auth
 
 
+def test_feature_initiative_takes_a_name_declared_in_the_manifest_repository(manifest, origin, monkeypatch):
+    """The local PROGRAM.MD can lag the manifest repository that `initiative add` writes to; a name declared there is known."""
+    from app import cli as cli_mod
+    from app.manifest import ProgramInitiative
+    declared = ProgramInitiative("Funnel Ready", "minor", (), ("Reps Ready",), (), False)
+
+    class Remote:
+        def initiatives(self):
+            return [declared]
+    monkeypatch.setattr(cli_mod, "_program_registry", lambda args: Remote())
+    base = ["--manifest", str(manifest)]
+    assert main(base + ["feature", "initiative", "1.2.1", "reps ready"]) == 0     # an alias, matched ignoring case
+    assert "### reps ready (Minor)" in remote(origin, "ABOUT.MD")
+
+
 def test_feature_initiative_unknown_feature_or_membership(manifest, origin, capsys):
     base = ["--manifest", str(manifest)]
     before = run_git(origin, ["rev-parse", "main"])

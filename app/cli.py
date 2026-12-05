@@ -519,12 +519,19 @@ def _run_pr(reg: Registry, key: str) -> str:
     return f"{key}: {'opened' if pr.created else 'refreshed'} pull request #{pr.number}: {pr.url}"
 
 
-def _safe_program_initiatives(reg: Registry) -> list:
-    """The manifest's declared initiatives, or none when it cannot be read: the check they feed only widens what is allowed."""
-    try:
-        return reg.initiatives()
-    except Exception:
-        return []
+def _declared_names(reg: Registry, args: argparse.Namespace) -> set[str]:
+    """Normalized names and aliases of the initiatives declared in the program manifest: the local one `reg` was built from,
+    and the manifest repository the `initiative` commands write to, which a local clone can lag. One that cannot be read
+    adds nothing: the check these feed only widens what is allowed."""
+    names: set[str] = set()
+    sources = [lambda: reg.initiatives(), lambda: _program_registry(args).initiatives()]
+    for read in sources:
+        try:
+            for ini in read():
+                names |= {about_parser.normalize_name(n) for n in (ini.name, *ini.aliases)}
+        except Exception:
+            pass
+    return names
 
 
 def run(args: argparse.Namespace) -> str:
@@ -601,8 +608,8 @@ def run(args: argparse.Namespace) -> str:
                     except ValueError as e:
                         raise CliError(str(e))
                 known = {same(i.name) for i in about_parser._parse_text(text).initiatives}
-                for ini in _safe_program_initiatives(reg):
-                    known |= {same(n) for n in (ini.name, *ini.aliases)}
+                if same(args.name) not in known and not args.create:
+                    known |= _declared_names(reg, args)
                 if same(args.name) not in known and not args.create:
                     raise CliError(f"no initiative named {args.name!r} in {key}'s ABOUT.MD or the program manifest. "
                                    "An initiative is a stakeholder-facing outcome; group internal work by WBS sub-area instead. "
