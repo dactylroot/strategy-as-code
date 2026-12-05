@@ -229,6 +229,7 @@ def build_parser() -> argparse.ArgumentParser:
                     help="start the initiative in this project's ABOUT.MD when neither the project nor the program has it")
     dc = feature.add_parser("decline", help="retire a feature: nothing to build; kept in the table, out of every progress count")
     dc.add_argument("wbs"); dc.add_argument("--reason", required=True, help="why, and what covers it instead (becomes the start of its notes)")
+    dc.add_argument("--headline", help="what changed for users, when this decline completes an initiative (its release is minor or major)")
     ri = feature.add_parser("reinstate", help="undo a decline: back to Idea, unscored; the decline reason stays in the notes")
     ri.add_argument("wbs")
     sc = feature.add_parser("score"); sc.add_argument("wbs"); sc.add_argument("value", type=_score_arg, help="1-10, or '' / '-' to clear")
@@ -628,6 +629,20 @@ def run(args: argparse.Namespace) -> str:
             today = date.today().isoformat()
             edits = [("PRODUCT.MD", lambda t: product_parser.transform_decline_feature(t, args.wbs, args.reason, today), True)]
             summary = f"feature {args.wbs} declined"
+
+            def post(checkout: Path, spec, before: dict[str, str]) -> None:
+                notes[:] = [n for n in notes if not n.startswith("release ")]
+                about_path = checkout / spec.planning_file("ABOUT.MD")
+                about_text = about_path.read_text(encoding="utf-8") if about_path.is_file() else ""
+                try:
+                    result = releases.decline_in_texts(
+                        (checkout / spec.planning_file("PRODUCT.MD")).read_text(encoding="utf-8"), about_text, args.wbs,
+                        headline=args.headline)
+                except releases.ReleaseError as e:
+                    raise CliError(str(e)) from None
+                if result is not None:
+                    about_path.write_text(result.text, encoding="utf-8")
+                    notes.append(f"release {result.version} ({result.tier}; completes {', '.join(result.completes)}): ABOUT.MD changelog updated")
         elif args.action == "reinstate":
             today = date.today().isoformat()
             edits = [("PRODUCT.MD", lambda t: product_parser.transform_reinstate_feature(t, args.wbs, today), True)]

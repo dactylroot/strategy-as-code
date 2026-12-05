@@ -525,3 +525,25 @@ def test_releasing_a_row_that_is_already_released_records_nothing_more(manifest,
 def test_statuses_other_than_released_do_not_touch_the_changelog(manifest, origin):
     assert main(["--manifest", str(manifest), "feature", "status", "1.1.2", "live"]) == 0
     assert remote(origin, "ABOUT.MD").strip() == ABOUT.strip()
+
+
+def test_a_decline_that_completes_an_initiative_records_its_release(manifest, origin, tmp_path, capsys, monkeypatch):
+    monkeypatch.setenv("STRATEGY_TODAY", "2026-12-03")
+    _edit_remote(origin, tmp_path, "ABOUT.MD", lambda t: t.replace("# Changelog\n", "# Changelog\n\n## 0.4.96 (2026-11-21)\n\n**Bug fixes**\n\n- x\n", 1)
+                 .replace("### Auth Push (Major)", "### Auth Push (Minor)").replace("- other:1.1.1\n", ""))
+    before = run_git(origin, ["rev-parse", "main"])
+    assert main(["--manifest", str(manifest), "feature", "decline", "1.1.2", "--reason", "Covered by 1.1.1"]) == 1
+    assert "--headline" in capsys.readouterr().err
+    assert run_git(origin, ["rev-parse", "main"]) == before            # nothing was committed
+    assert main(["--manifest", str(manifest), "feature", "decline", "1.1.2", "--reason", "Covered by 1.1.1",
+                 "--headline", "Signing in is done."]) == 0
+    assert "release 0.5.0 (minor; completes Auth Push)" in capsys.readouterr().out
+    about = remote(origin, "ABOUT.MD")
+    assert "## 0.5.0 (2026-12-03)\n\nSigning in is done." in about and "<!-- completes: Auth Push -->" in about
+    assert "Logout" not in about
+    assert run_git(origin, ["show", "--stat", "--format=%s", "main"]).count("ABOUT.MD") == 1       # one commit holds both files
+
+
+def test_a_decline_that_completes_nothing_leaves_the_changelog(manifest, origin):
+    assert main(["--manifest", str(manifest), "feature", "decline", "1.1.2", "--reason", "Covered by 1.1.1"]) == 0
+    assert remote(origin, "ABOUT.MD").strip() == ABOUT.strip()

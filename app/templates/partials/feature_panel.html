@@ -150,6 +150,12 @@
           <label for="fdp-decline-reason" style="display:block;font-size:0.8rem;font-weight:600;margin:0 0 0.4rem;">Reason, and what covers it instead</label>
           <textarea id="fdp-decline-reason" rows="3" oninput="fdpDeclineInput()" autocomplete="off"
                     style="width:100%;padding:0.5rem 0.65rem;border:1.5px solid var(--color-border-muted);border-radius:6px;font-size:0.875rem;outline:none;margin-bottom:0.65rem;resize:vertical;"></textarea>
+          <div id="fdp-decline-headline-wrap" style="display:none;">
+            <label for="fdp-decline-headline" style="display:block;font-size:0.8rem;font-weight:600;margin:0 0 0.4rem;">Release headline</label>
+            <p id="fdp-decline-headline-why" class="text-muted" style="font-size:0.75rem;margin:0 0 0.4rem;"></p>
+            <textarea id="fdp-decline-headline" rows="2" autocomplete="off"
+                      style="width:100%;padding:0.5rem 0.65rem;border:1.5px solid var(--color-border-muted);border-radius:6px;font-size:0.875rem;outline:none;margin-bottom:0.65rem;resize:vertical;"></textarea>
+          </div>
           <div style="display:flex;gap:0.5rem;">
             <button id="fdp-decline-btn" type="button" onclick="fdpConfirmDecline()" disabled
                     style="background:var(--color-text-secondary);color:#fff;border:none;border-radius:6px;padding:0.4rem 1rem;font-size:0.82rem;font-weight:700;cursor:pointer;opacity:0.4;">Decline</button>
@@ -598,6 +604,8 @@ function _renderDeclineSection() {
 function fdpShowDecline() {
   document.getElementById('fdp-decline-section').style.display = 'none';
   document.getElementById('fdp-decline-reason').value = '';
+  document.getElementById('fdp-decline-headline').value = '';
+  document.getElementById('fdp-decline-headline-wrap').style.display = 'none';
   fdpDeclineInput();
   document.getElementById('fdp-decline-form').style.display = '';
   document.getElementById('fdp-decline-reason').focus();
@@ -625,8 +633,29 @@ function _fdpPost(path, body, btn, label) {
 }
 
 function fdpConfirmDecline() {
-  _fdpPost('/decline', {reason: document.getElementById('fdp-decline-reason').value.trim()},
-           document.getElementById('fdp-decline-btn'), 'Declining');
+  // A decline that completes an initiative is a release: the server answers 422 asking for a headline, which opens that field.
+  const btn = document.getElementById('fdp-decline-btn');
+  const headline = document.getElementById('fdp-decline-headline').value.trim();
+  const body = {reason: document.getElementById('fdp-decline-reason').value.trim()};
+  if (headline) body.headline = headline;
+  btn.disabled = true;
+  btn.textContent = 'Declining…';
+  fetch('{{ base_path }}/api/features/' + encodeURIComponent(_fdp.wbs) + '/decline', {
+    method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)
+  }).then(r => {
+    if (r.ok) { document.getElementById('featurePanel').close(); _fdpReload(); return; }
+    return r.json().then(d => d.detail || 'Failed', () => 'Failed').then(msg => {
+      btn.disabled = false;
+      if (r.status === 422 && msg.includes('headline')) {
+        document.getElementById('fdp-decline-headline-wrap').style.display = '';
+        document.getElementById('fdp-decline-headline-why').textContent = msg.split(':')[0];
+        document.getElementById('fdp-decline-headline').focus();
+        btn.textContent = 'Decline';
+      } else {
+        btn.textContent = msg;
+      }
+    });
+  }).catch(() => { btn.textContent = 'Failed'; btn.disabled = false; });
 }
 
 function fdpReinstate() {

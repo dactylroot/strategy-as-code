@@ -411,6 +411,18 @@ class TestDeclineAndReinstate:
         assert client.post("/api/features/1.1.2/reinstate").status_code == 200
         assert client.post("/api/features/1.1.2/reinstate").status_code == 400
 
+    def test_a_decline_that_completes_an_initiative_records_its_release(self, client, tmp_project):
+        (tmp_project / "ABOUT.MD").write_text(
+            "# Changelog\n\n## 0.1.0 (2026-11-01)\n\n**1.1 Auth**\n\n- Setup\n\n# Roadmap\n\n## Initiatives\n\n"
+            "### Sign-In (Minor)\n- 1.1.1\n- 1.1.2\n", encoding="utf-8")
+        r = client.post("/api/features/1.1.2/decline", json={"reason": "Covered by 1.1.1"})
+        assert r.status_code == 422 and "headline" in r.json()["detail"]
+        assert self._row(client, "1.1.2")["status"] != "Declined"           # nothing was written
+        r = client.post("/api/features/1.1.2/decline", json={"reason": "Covered by 1.1.1", "headline": "Signing in is done."})
+        assert r.status_code == 200
+        about = (tmp_project / "ABOUT.MD").read_text(encoding="utf-8")
+        assert "Signing in is done." in about and "<!-- completes: Sign-In -->" in about
+
     def test_delete_route_is_retired(self, client):
         assert client.delete("/api/features/1.1.2").status_code in (404, 405)
         assert self._row(client, "1.1.2")["wbs"] == "1.1.2"

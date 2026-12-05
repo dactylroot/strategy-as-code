@@ -2,6 +2,7 @@
 import pytest
 
 from app import releases
+from app.models import NewFeature
 from app.parsers import about as about_parser
 from app.parsers import product as product_parser
 
@@ -159,3 +160,20 @@ def test_a_product_with_all_its_scope_done_becomes_1_0_0():
     with pytest.raises(releases.ReleaseError, match="headline"):
         release(PRIOR, "1.1.3", text=p)
     assert release(PRIOR, "1.1.3", text=p, headline="Everything promised is here.").version == "1.0.0"
+
+
+def test_declining_the_last_open_member_records_the_initiative_completion():
+    declined = product_parser.transform_decline_feature(PRODUCT, "1.1.3", "Not needed", TODAY)
+    about = PRIOR + ROADMAP
+    with pytest.raises(releases.ReleaseError, match="headline"):
+        releases.decline_in_texts(declined, about, "1.1.3", today=TODAY)
+    r = releases.decline_in_texts(declined, about, "1.1.3", today=TODAY, headline="Exports are done.")
+    assert (r.version, r.tier, r.completes) == ("1.0.0", "major", ["Big Bet"])
+    entry = about_parser._parse_text(r.text).changelog[0]
+    assert entry.headline == "Exports are done." and entry.completes == ["Big Bet"] and entry.groups == []   # no bullet for the declined row
+
+
+def test_a_decline_that_completes_nothing_records_nothing():
+    text = product_parser.transform_add_feature(PRODUCT, NewFeature(wbs_prefix="1.2", name="Print"))[0]
+    declined = product_parser.transform_decline_feature(text, "1.2.2", "Not needed", TODAY)
+    assert releases.decline_in_texts(declined, PRIOR + ROADMAP, "1.2.2", today=TODAY) is None

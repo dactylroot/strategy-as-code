@@ -182,6 +182,7 @@ def move_feature(wbs: str, body: MoveFeatureBody, request: Request):
 
 class DeclineFeatureBody(BaseModel):
     reason: str
+    headline: str | None = None     # what changed for users, when the decline completes an initiative
 
 
 def _edit_product(request: Request, fn):
@@ -204,8 +205,37 @@ def _edit_product(request: Request, fn):
 @router.post("/features/{wbs:path}/decline")
 @program_write("feature {wbs} declined")
 def decline_feature(wbs: str, body: DeclineFeatureBody, request: Request):
+    """Decline `wbs`; when that leaves an initiative with every remaining feature done, its release is recorded in ABOUT.MD too."""
     today = date.today().isoformat()
-    return _edit_product(request, lambda t: product_parser.transform_decline_feature(t, wbs, body.reason, today))
+    s = _session(request)
+
+    def _completion(after: str, about: str):
+        try:
+            return releases.decline_in_texts(after, about, wbs, headline=body.headline)
+        except releases.ReleaseError as e:
+            raise HTTPException(status_code=422, detail=str(e))
+
+    try:
+        if s:
+            text = product_parser.transform_decline_feature(s.get_file("PRODUCT.MD"), wbs, body.reason, today)
+            released = _completion(text, s.get_file("ABOUT.MD"))
+            s.set_file("PRODUCT.MD", text)
+            updated = {"product_md": text}
+            if released:
+                s.set_file("ABOUT.MD", released.text)
+                updated["about_md"] = released.text
+            return {"ok": True, **updated}
+        lock = product_parser._lock_for(settings.product_md)
+        with lock:
+            text = product_parser.transform_decline_feature(settings.product_md.read_text(encoding="utf-8"), wbs, body.reason, today)
+            about_path = settings.about_md
+            released = _completion(text, about_path.read_text(encoding="utf-8") if about_path.is_file() else "")
+            product_parser._atomic_write(settings.product_md, text)
+            if released:
+                product_parser._atomic_write(settings.about_md, released.text)
+        return {"ok": True}
+    except ValueError as e:
+        raise HTTPException(status_code=404 if "not found" in str(e) else 400, detail=str(e))
 
 
 @router.post("/features/{wbs:path}/reinstate")

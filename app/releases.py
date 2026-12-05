@@ -181,18 +181,27 @@ def record_release(about_text: str, product: ProductDoc, wbs: str, *, today: str
         raise ReleaseError(f"this release is {final} ({why}): say what changed for users with a headline (--headline \"...\")")
 
     groups: list[tuple[str, list[str]]] = [(g.label, list(g.items)) for g in (existing.groups if existing else [])]
-    for name, items in groups:
-        if name == label:
-            if bullet not in items:
-                items.append(bullet)
-            break
-    else:
-        groups.append((label, [bullet]))
+    if feature.status != FeatureStatus.declined:     # a decline that completes an initiative records the completion, not the feature
+        for name, items in groups:
+            if name == label:
+                if bullet not in items:
+                    items.append(bullet)
+                break
+        else:
+            groups.append((label, [bullet]))
     recorded = list(existing.completes) if existing else []
     recorded += [n for n, _ in completes if n not in recorded]
     entry_text = _render(version, today, final_headline, recorded, groups, list(existing.bug_fixes) if existing else [], in_progress)
     return ReleaseResult(_place(about_text, entry_text, replace_newest=existing is not None), version, final,
                          [n for n, _ in completes], created=existing is None)
+
+
+def decline_in_texts(product_after: str, about_text: str, wbs: str, **kw) -> ReleaseResult | None:
+    """The release recording the initiatives that declining `wbs` completes (its last open member is gone), else None."""
+    after = product_parser._parse_text(product_after)
+    if not completed_by(about_parser._parse_text(about_text), after, wbs):
+        return None
+    return record_release(about_text, after, wbs, **kw)
 
 
 def release_in_texts(product_before: str, product_after: str, about_text: str, wbs: str, **kw) -> ReleaseResult | None:
