@@ -177,3 +177,12 @@ def test_a_decline_that_completes_nothing_records_nothing():
     text = product_parser.transform_add_feature(PRODUCT, NewFeature(wbs_prefix="1.2", name="Print"))[0]
     declined = product_parser.transform_decline_feature(text, "1.2.2", "Not needed", TODAY)
     assert releases.decline_in_texts(declined, PRIOR + ROADMAP, "1.2.2", today=TODAY) is None
+
+
+def test_a_second_headline_the_same_day_joins_the_first():
+    first = release(PRIOR + ROADMAP, "1.1.1", headline="Signing in works.")
+    both = PRODUCT.replace("| 1.1.3 | Reset | Idea", "| 1.1.3 | Reset | Released")
+    second = release(first.text, "1.1.3", text=both, headline="Exports are done.")
+    assert about_parser._parse_text(second.text).changelog[0].headline == "Signing in works. Exports are done."
+    again = release(second.text, "1.1.3", text=both, headline="Exports are done.")
+    assert about_parser._parse_text(again.text).changelog[0].headline == "Signing in works. Exports are done."

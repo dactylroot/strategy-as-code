@@ -175,7 +175,10 @@ def record_release(about_text: str, product: ProductDoc, wbs: str, *, today: str
             version, final = "1.0.0", "major"
         elif base is None:
             final = "minor"
-    final_headline = (headline or "").strip() or (existing.headline if existing else "")
+    new_headline, old_headline = (headline or "").strip(), (existing.headline if existing else "").strip()
+    # A second headline the same day joins the first: each completed initiative keeps its sentence.
+    final_headline = (f"{old_headline} {new_headline}" if old_headline and new_headline and new_headline not in old_headline
+                      else old_headline if new_headline and new_headline in old_headline else new_headline or old_headline)
     if final in ("minor", "major") and not in_progress and base is not None and not final_headline:
         why = f"completes the {', '.join(n for n, _ in completes)} initiative" if completes else f"was asked to be {final}"
         raise ReleaseError(f"this release is {final} ({why}): say what changed for users with a headline (--headline \"...\")")
