@@ -186,3 +186,25 @@ def test_a_second_headline_the_same_day_joins_the_first():
     assert about_parser._parse_text(second.text).changelog[0].headline == "Signing in works. Exports are done."
     again = release(second.text, "1.1.3", text=both, headline="Exports are done.")
     assert about_parser._parse_text(again.text).changelog[0].headline == "Signing in works. Exports are done."
+
+
+def test_record_completion_records_initiatives_completed_without_a_release():
+    about = PRIOR + "\n# Roadmap\n\n## Initiatives\n\n### Auth Push (Minor)\n- 1.1.1\n- 1.1.2\n\n### Big Bet (Major)\n- 1.1.3\n"
+    assert releases.unrecorded_complete(about_parser._parse_text(about), product()) == [("Auth Push", "minor")]
+    with pytest.raises(releases.ReleaseError, match="headline"):
+        releases.record_completion(about, product(), today=TODAY)
+    r = releases.record_completion(about, product(), today=TODAY, headline="Signing in works.")
+    assert (r.version, r.tier, r.completes) == ("0.5.0", "minor", ["Auth Push"])
+    assert about_parser._parse_text(r.text).changelog[0].groups == []
+    assert releases.record_completion(r.text, product(), today=TODAY) is None          # recorded once
+    with pytest.raises(releases.ReleaseError, match="not complete"):
+        releases.record_completion(about, product(), ["Big Bet"], today=TODAY, headline="x")
+    with pytest.raises(releases.ReleaseError, match="already recorded"):
+        releases.record_completion(r.text, product(), ["auth push"], today=TODAY, headline="x")
+
+
+def test_completion_note_names_the_command():
+    about = PRIOR + "\n# Roadmap\n\n## Initiatives\n\n### Auth Push (Minor)\n- 1.1.1\n- 1.1.2\n"
+    note = releases.completion_note(about, PRODUCT, ["Auth Push"])
+    assert note.startswith("Auth Push is complete but not recorded") and 'strategy initiative complete "Auth Push"' in note
+    assert releases.completion_note(about, PRODUCT, ["Other"]) is None

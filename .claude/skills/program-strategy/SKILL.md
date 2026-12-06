@@ -106,6 +106,8 @@ $S feature rename 3.1.1 "New name"      # name only; the WBS code, status, score
 $S feature initiative 3.1.1 "Search Overhaul"            # list it under an existing initiative (this project's or the program's); additive, notes any other initiative it is in
 $S feature initiative 3.1.1 "Search Overhaul" --create [--major]   # start a new project initiative: only when the user asks for one (see Initiatives are for stakeholders)
 $S feature initiative 3.1.1 "Search Overhaul" --remove    # take it out again
+$S feature initiative 3.1.1 "Search Overhaul" --headline "What changed for users"   # when this add or remove leaves it complete (only finished features left): records it
+$S initiative complete "Search Overhaul" -p <key> --headline "What changed for users"   # record a project initiative that became complete without a release or decline
 $S feature move   3.1.1 4.2             # new WBS code; initiative bullets and bug WBS refs in this project follow it
 $S structure show                       # areas and sub-areas with feature counts
 $S structure check                      # where Product Scope has drifted from the WBS (exit 1 if it has)

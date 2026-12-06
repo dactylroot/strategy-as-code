@@ -76,19 +76,25 @@ def _features(product: ProductDoc):
     return {f.wbs: (f, sa, area) for area in product.wbs_areas for sa in area.sub_areas for f in sa.features}
 
 
-def completed_by(about: AboutDoc, product: ProductDoc, wbs: str) -> list[tuple[str, str]]:
-    """(name, tier) of the initiatives that list `wbs`, are now complete (every non-declined feature Live or Released) and that no changelog
-    entry has recorded as completed yet. A member in another project (`other:1.1.1`) is not known here, so its initiative is not complete."""
-    recorded = {name for entry in about.changelog for name in entry.completes}
+def unrecorded_complete(about: AboutDoc, product: ProductDoc) -> list[tuple[str, str]]:
+    """(name, tier) of every initiative that is complete (every non-declined feature Live or Released) and that no changelog entry has
+    recorded as completed yet. A member in another project (`other:1.1.1`) is not known here, so its initiative is not complete."""
+    recorded = {about_parser.normalize_name(name) for entry in about.changelog for name in entry.completes}
     features = _features(product)
     out = []
     for ini in about.initiatives:
-        if wbs not in ini.items or ini.name in recorded:
+        if about_parser.normalize_name(ini.name) in recorded:
             continue
         active = [w for w in ini.items if not (w in features and features[w][0].status == FeatureStatus.declined)]
         if active and all(w in features and features[w][0].status in _DONE for w in active):
             out.append((ini.name, "major" if ini.kind == "major" else "minor"))
     return out
+
+
+def completed_by(about: AboutDoc, product: ProductDoc, wbs: str) -> list[tuple[str, str]]:
+    """The unrecorded complete initiatives (see unrecorded_complete) that list `wbs`."""
+    listing = {i.name for i in about.initiatives if wbs in i.items}
+    return [(n, t) for n, t in unrecorded_complete(about, product) if n in listing]
 
 
 def _entry_date(entry: ChangelogEntry) -> str:
@@ -142,17 +148,61 @@ def record_release(about_text: str, product: ProductDoc, wbs: str, *, today: str
 
     `summary` is the user-facing sentence for the feature (default: its name); `headline` says what changed for users and is required when the
     release is minor or major; `tier` raises the tier of the day (never lowers it)."""
-    today = today or os.environ.get("STRATEGY_TODAY") or _date.today().isoformat()
-    if tier is not None and tier not in TIER_RANK:
-        raise ReleaseError(f"unknown release tier {tier!r}: use patch, minor or major")
     about = about_parser._parse_text(about_text)
     known = _features(product)
     if wbs not in known:
         raise ReleaseError(f"feature {wbs} is not in the product")
     feature, sub_area, _area = known[wbs]
     label = f"{sub_area.wbs_prefix} {sub_area.title}".strip()
-    bullet = (summary or feature.name).strip()
-    completes = completed_by(about, product, wbs)
+    item = None if feature.status == FeatureStatus.declined else (label, (summary or feature.name).strip())
+    # a decline that completes an initiative records the completion, not the feature
+    return _record(about_text, about, product, completed_by(about, product, wbs), item, today=today, headline=headline, tier=tier)
+
+
+def record_completion(about_text: str, product: ProductDoc, names: list[str] | None = None, *, today: str | None = None,
+                      headline: str | None = None, tier: str | None = None) -> ReleaseResult | None:
+    """ABOUT.MD text with today's release entry recording initiatives that became complete without a release or decline (their last open
+    member left them, or they listed features already done). `names` limits it to those initiatives and makes each one required: a name
+    that is unknown, not complete or already recorded is an error. None when nothing (of `names`) is complete and unrecorded."""
+    about = about_parser._parse_text(about_text)
+    pending = unrecorded_complete(about, product)
+    if names is not None:
+        same = about_parser.normalize_name
+        by_name = {same(n): (n, t) for n, t in pending}
+        for name in names:
+            if same(name) in by_name:
+                continue
+            ini = next((i for i in about.initiatives if same(i.name) == same(name)), None)
+            if ini is None:
+                raise ReleaseError(f"no initiative named {name!r} in ABOUT.MD")
+            if any(same(n) == same(ini.name) for e in about.changelog for n in e.completes):
+                raise ReleaseError(f"initiative {ini.name!r} is already recorded as complete in the changelog")
+            raise ReleaseError(f"initiative {ini.name!r} is not complete: every feature it lists that is not Declined must be Live or Released")
+        pending = [by_name[same(n)] for n in dict.fromkeys(names)]
+    if not pending:
+        return None
+    return _record(about_text, about, product, pending, None, today=today, headline=headline, tier=tier)
+
+
+def completion_note(about_text: str, product_text: str, names: list[str] | None = None) -> str | None:
+    """A reminder when an initiative (of `names`, or any) is complete but no changelog entry records it, else None."""
+    about = about_parser._parse_text(about_text)
+    same = about_parser.normalize_name
+    wanted = None if names is None else {same(n) for n in names}
+    open_ = [n for n, _ in unrecorded_complete(about, product_parser._parse_text(product_text)) if wanted is None or same(n) in wanted]
+    if not open_:
+        return None
+    quoted = ", ".join(open_)
+    return (f"{quoted} {'is' if len(open_) == 1 else 'are'} complete but not recorded in the changelog: "
+            f"strategy initiative complete \"{open_[0]}\" --headline \"what changed for users\"")
+
+
+def _record(about_text: str, about: AboutDoc, product: ProductDoc, completes: list[tuple[str, str]], item: tuple[str, str] | None, *,
+            today: str | None, headline: str | None, tier: str | None) -> ReleaseResult:
+    """Today's entry with `item` ((sub-area label, bullet), or None for no bullet) and the initiatives in `completes` recorded."""
+    today = today or os.environ.get("STRATEGY_TODAY") or _date.today().isoformat()
+    if tier is not None and tier not in TIER_RANK:
+        raise ReleaseError(f"unknown release tier {tier!r}: use patch, minor or major")
 
     newest = about.changelog[0] if about.changelog else None
     if newest is not None and newest.in_progress:
@@ -184,7 +234,8 @@ def record_release(about_text: str, product: ProductDoc, wbs: str, *, today: str
         raise ReleaseError(f"this release is {final} ({why}): say what changed for users with a headline (--headline \"...\")")
 
     groups: list[tuple[str, list[str]]] = [(g.label, list(g.items)) for g in (existing.groups if existing else [])]
-    if feature.status != FeatureStatus.declined:     # a decline that completes an initiative records the completion, not the feature
+    if item is not None:
+        label, bullet = item
         for name, items in groups:
             if name == label:
                 if bullet not in items:

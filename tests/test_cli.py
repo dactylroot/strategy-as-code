@@ -300,7 +300,9 @@ def test_inbox_breakout_can_link_existing_features(manifest, origin, capsys):
     assert main(base + ["inbox", "breakout", item_id, "--link", "9.9.9"]) == 1
     assert "no such feature to link: 9.9.9" in capsys.readouterr().err
     assert main(base + ["inbox", "breakout", item_id, "--link", "1.1.1"]) == 0
-    assert "became: linked 1 existing: 1.1.1" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "became: linked 1 existing: 1.1.1" in out
+    assert "Auth Work is complete but not recorded in the changelog: strategy initiative complete" in out     # 1.1.1 is Live
     assert "- 1.1.1" in remote(origin, "ABOUT.MD")
 
 
@@ -547,3 +549,52 @@ def test_a_decline_that_completes_an_initiative_records_its_release(manifest, or
 def test_a_decline_that_completes_nothing_leaves_the_changelog(manifest, origin):
     assert main(["--manifest", str(manifest), "feature", "decline", "1.1.2", "--reason", "Covered by 1.1.1"]) == 0
     assert remote(origin, "ABOUT.MD").strip() == ABOUT.strip()
+
+
+def _minor_auth_push(origin, tmp_path):
+    _edit_remote(origin, tmp_path, "ABOUT.MD", lambda t: t.replace("# Changelog\n", "# Changelog\n\n## 0.4.96 (2026-11-21)\n\n**Bug fixes**\n\n- x\n", 1)
+                 .replace("### Auth Push (Major)", "### Auth Push (Minor)").replace("- other:1.1.1\n", ""))
+
+
+def test_removing_the_last_open_member_notes_the_completion_and_initiative_complete_records_it(manifest, origin, tmp_path, capsys,
+                                                                                             monkeypatch):
+    monkeypatch.setenv("STRATEGY_TODAY", "2026-12-03")
+    _minor_auth_push(origin, tmp_path)
+    base = ["--manifest", str(manifest)]
+    assert main(base + ["feature", "initiative", "1.1.2", "Auth Push", "--remove"]) == 0
+    assert "note: initiative Auth Push is complete but not recorded" in capsys.readouterr().out
+    assert "completes" not in remote(origin, "ABOUT.MD")
+    before = run_git(origin, ["rev-parse", "main"])
+    assert main(base + ["initiative", "complete", "Auth Push"]) == 1
+    assert "--headline" in capsys.readouterr().err
+    assert run_git(origin, ["rev-parse", "main"]) == before
+    assert main(base + ["initiative", "complete", "auth push", "--headline", "Signing in is done."]) == 0
+    assert "demo: initiative Auth Push complete" in (out := capsys.readouterr().out) and "release 0.5.0 (minor)" in out
+    about = remote(origin, "ABOUT.MD")
+    assert "## 0.5.0 (2026-12-03)\n\nSigning in is done.\n\n<!-- completes: Auth Push -->\n\n## 0.4.96" in about      # no feature bullet
+    assert main(base + ["initiative", "complete", "Auth Push", "--headline", "Again."]) == 1
+    assert "already recorded" in capsys.readouterr().err
+
+
+def test_initiative_complete_refuses_an_open_or_unknown_initiative(manifest, origin, tmp_path, capsys):
+    _minor_auth_push(origin, tmp_path)
+    base = ["--manifest", str(manifest)]
+    assert main(base + ["initiative", "complete", "Auth Push", "--headline", "x"]) == 1
+    assert "not complete" in capsys.readouterr().err
+    assert main(base + ["initiative", "complete", "Nope", "--headline", "x"]) == 1
+    assert "no initiative named 'Nope'" in capsys.readouterr().err
+
+
+def test_adding_a_finished_feature_records_the_completion_when_given_a_headline(manifest, origin, tmp_path, capsys, monkeypatch):
+    monkeypatch.setenv("STRATEGY_TODAY", "2026-12-03")
+    _minor_auth_push(origin, tmp_path)
+    base = ["--manifest", str(manifest)]
+    assert main(base + ["feature", "initiative", "1.1.1", "Login Polish", "--create"]) == 0       # 1.1.1 is Live: complete, not recorded
+    assert "Login Polish is complete but not recorded" in capsys.readouterr().out
+    assert main(base + ["feature", "initiative", "1.1.1", "Login Polish", "--headline", "Signing in is smoother."]) == 0
+    assert "release 0.5.0 (minor; completes Login Polish)" in capsys.readouterr().out
+    assert "<!-- completes: Login Polish -->" in remote(origin, "ABOUT.MD")
+    before = run_git(origin, ["rev-parse", "main"])
+    assert main(base + ["feature", "initiative", "1.2.1", "Auth Push", "--headline", "x"]) == 1       # 1.2.1 is an Idea: still open
+    assert "--headline was given but initiative 'Auth Push' is not complete" in capsys.readouterr().err
+    assert run_git(origin, ["rev-parse", "main"]) == before

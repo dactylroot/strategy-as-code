@@ -227,6 +227,7 @@ def build_parser() -> argparse.ArgumentParser:
     fi.add_argument("--remove", action="store_true", help="take the feature out of the initiative instead")
     fi.add_argument("--create", action="store_true",
                     help="start the initiative in this project's ABOUT.MD when neither the project nor the program has it")
+    fi.add_argument("--headline", help="what changed for users: records the initiative as complete when this change leaves it complete")
     dc = feature.add_parser("decline", help="retire a feature: nothing to build; kept in the table, out of every progress count")
     dc.add_argument("wbs"); dc.add_argument("--reason", required=True, help="why, and what covers it instead (becomes the start of its notes)")
     dc.add_argument("--headline", help="what changed for users, when this decline completes an initiative (its release is minor or major)")
@@ -279,6 +280,10 @@ def build_parser() -> argparse.ArgumentParser:
                     help="a feature this project already has, to list under the initiative (repeatable)")
 
     ini = top.add_parser("initiative", help="program initiatives in the manifest").add_subparsers(dest="action", required=True)
+    ic = ini.add_parser("complete", help="record a project initiative whose features are all done as complete in ABOUT.MD's changelog "
+                                         "(for one completed without a release or decline); needs -p")
+    ic.add_argument("name", help="initiative name in the project's ABOUT.MD")
+    ic.add_argument("--headline", help="what changed for users (needed when the release is minor or major)")
     il = ini.add_parser("list")
     il.add_argument("--all", action="store_true", help="include completed initiatives")
     il.add_argument("--local", action="store_true",
@@ -540,7 +545,7 @@ def run(args: argparse.Namespace) -> str:
         return install_merge_driver(Path(args.repo))
     if args.resource == "deps":
         return _run_deps(find_manifest(args.manifest), args)
-    if args.resource == "initiative":
+    if args.resource == "initiative" and args.action != "complete":
         return _run_initiative(args)
     reg = Registry.from_manifest(find_manifest(args.manifest))
     reg.expand()
@@ -548,6 +553,8 @@ def run(args: argparse.Namespace) -> str:
     if args.resource == "pr":
         return _run_pr(reg, key)
     actor = resolve_actor()
+    if args.resource == "initiative":
+        return _run_complete(reg, key, actor, args)
     if args.resource == "inbox":
         return _run_inbox(reg, key, actor, args)
     if args.resource == "structure":
@@ -620,6 +627,25 @@ def run(args: argparse.Namespace) -> str:
             edits = [("PRODUCT.MD", check_exists, True), ("ABOUT.MD", assign, True)]
             summary = (f"feature {args.wbs} removed from initiative {args.name}" if args.remove
                        else f"feature {args.wbs} added to initiative {args.name}")
+
+            def post(checkout: Path, spec, before: dict[str, str]) -> None:
+                # adding finished features, or removing the last open one, can complete it without a release or decline
+                notes[:] = [n for n in notes if not n.startswith(("release ", "initiative "))]
+                about_path = checkout / spec.planning_file("ABOUT.MD")
+                about_text = about_path.read_text(encoding="utf-8")
+                product_text = (checkout / spec.planning_file("PRODUCT.MD")).read_text(encoding="utf-8")
+                if not args.headline:
+                    note = releases.completion_note(about_text, product_text, [args.name])
+                    if note:
+                        notes.append(f"initiative {note}")
+                    return
+                try:
+                    result = releases.record_completion(about_text, product_parser._parse_text(product_text), [args.name],
+                                                        headline=args.headline)
+                except releases.ReleaseError as e:
+                    raise CliError(f"--headline was given but {e}") from None
+                about_path.write_text(result.text, encoding="utf-8")
+                notes.append(f"release {result.version} ({result.tier}; completes {', '.join(result.completes)}): ABOUT.MD changelog updated")
         elif args.action == "audience":
             internal = args.audience == "internal"
             edits = [("PRODUCT.MD", lambda t: product_parser.transform_feature_audience(t, args.wbs, internal), True)]
@@ -844,6 +870,28 @@ def _run_wbs_move(reg: Registry, key: str, actor: Actor, args: argparse.Namespac
     return "\n".join([f"{key}: {what} moved into {dest} ({where})", describe(r), *[f"  note: {n}" for n in r.notes]])
 
 
+def _run_complete(reg: Registry, key: str, actor: Actor, args: argparse.Namespace) -> str:
+    """`initiative complete`: today's changelog entry records the initiative, with no feature bullet."""
+    made: list[releases.ReleaseResult] = []
+
+    def post(checkout: Path, spec, before: dict[str, str]) -> None:
+        made.clear()
+        about_path = checkout / spec.planning_file("ABOUT.MD")
+        product = product_parser._parse_text((checkout / spec.planning_file("PRODUCT.MD")).read_text(encoding="utf-8"))
+        try:
+            result = releases.record_completion(about_path.read_text(encoding="utf-8"), product, [args.name], headline=args.headline)
+        except releases.ReleaseError as e:
+            raise CliError(f"{key}: {e}") from None
+        about_path.write_text(result.text, encoding="utf-8")
+        made.append(result)
+
+    edits = [("ABOUT.MD", lambda t: t, True), ("PRODUCT.MD", lambda t: t, True)]
+    res = _apply(reg, key, edits, args.message or f"initiative {args.name} complete", actor, False, post)
+    r = made[0]
+    where = f"{res.branch} @ {res.sha[:7]}" if res.changed else "no change"
+    return f"{key}: initiative {', '.join(r.completes)} complete ({where})\n  note: release {r.version} ({r.tier}): ABOUT.MD changelog updated"
+
+
 def _run_inbox(reg: Registry, key: str, actor: Actor, args: argparse.Namespace) -> str:
     spec = reg.get(key).spec
     out: list[str] = []
@@ -886,8 +934,15 @@ def _run_inbox(reg: Registry, key: str, actor: Actor, args: argparse.Namespace) 
 
             def bo(root: Path) -> None:
                 made["what"] = _inbox.breakout(root, args.id, feats, args.link)
+                made.pop("note", None)
+                if args.link and (root / "ABOUT.MD").is_file():   # linking only finished features can leave the initiative complete
+                    about_text = (root / "ABOUT.MD").read_text(encoding="utf-8")
+                    names = [i.name for i in about_parser._parse_text(about_text).initiatives if set(args.link) & set(i.items)]
+                    note = releases.completion_note(about_text, (root / "PRODUCT.MD").read_text(encoding="utf-8"), names)
+                    if note:
+                        made["note"] = f"initiative {note}"
             line = change(bo, f"inbox: {args.id} broken out into features")
-            return f"{line}\n  became: {made.get('what')}"
+            return "\n".join([line, f"  became: {made.get('what')}", *([f"  note: {made['note']}"] if made.get("note") else [])])
         moved: list[str] = []
         line = change(lambda root: moved.extend(_inbox.sweep(root)), "inbox: archive stale items")
         return f"{line}\n  archived: {len(moved)}"
