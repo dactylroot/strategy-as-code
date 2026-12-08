@@ -307,10 +307,22 @@ def test_docs_follow_the_project_and_cannot_escape(client, program):
     assert client.get("/docs/..%2F..%2Fetc%2Fpasswd").status_code == 404
 
 
-def test_events_stream_watches_the_scoped_project(client, program):
+def test_events_stream_watches_the_scoped_project(client, program, monkeypatch):
+    # The real stream never ends, and TestClient runs the app to completion before it returns a
+    # response, so the watcher here reports one change and stops.
+    import app.routers.api as api_mod
+    watched: list[str] = []
+
+    async def one_change(*paths, **kw):
+        watched.extend(paths)
+        yield {("modified", paths[0])}
+
+    monkeypatch.setattr(api_mod, "awatch", one_change)
     with client.stream("GET", "/p/alpha/api/events") as r:
         assert r.status_code == 200
         assert r.headers["content-type"].startswith("text/event-stream")
+        assert "data: changed" in r.read().decode()
+    assert any("/cache/alpha/" in w for w in watched)      # the scoped project's clone, not the app's own files
 
 
 def test_overview_rolls_up_program_initiatives(client, program, tmp_path):

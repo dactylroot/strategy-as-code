@@ -190,9 +190,9 @@ def test_without_a_manifest_the_cli_says_the_repository_is_standalone(tmp_path, 
 
 
 @pytest.mark.parametrize("value,expected", [
-    ("https://forge.example/cory/program.git", True),
-    ("git@forge.example:cory/program.git", True),
-    ("forge:cory/program.git", True),
+    ("https://forge.example/acme/program.git", True),
+    ("git@forge.example:acme/program.git", True),
+    ("forge:acme/program.git", True),
     ("/tmp/program/PROGRAM.MD", False),
     ("program/PROGRAM.MD", False),
     ("C:\\program\\PROGRAM.MD", False),
