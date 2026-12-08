@@ -9,7 +9,7 @@ on:
 
 jobs:
   publish:
-    needs: live   # a failing live test stops the image from being published
+    needs: [tests, live]   # a failing test, offline or live, stops the image from being published
     runs-on: ci
     timeout-minutes: 30
     steps:
@@ -32,6 +32,28 @@ jobs:
           docker push -q "$name:${{ github.sha }}"
           echo "pushed $name:${{ github.sha }}"
 
+  # Runs first, beside `live`; `publish` waits for both: the whole offline suite (everything but the live Forgejo tests, which skip
+  # without their token). pip's download cache stays on the runner between runs.
+  tests:
+    runs-on: ci
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        run: |
+          git init -q .
+          git -c http.extraHeader="Authorization: token ${{ github.token }}" fetch -q --depth 1 "${{ github.server_url }}/${{ github.repository }}.git" "${{ github.sha }}"
+          git checkout -q FETCH_HEAD
+      - name: Test suite
+        run: |
+          mkdir -p "$HOME/.cache/pip-strategy"
+          docker run --rm -e PYTHONDONTWRITEBYTECODE=1 -v "$HOME/.cache/pip-strategy":/root/.cache/pip \
+            -v "$PWD":/w -w /w python:3.13-slim sh -c '
+              apt-get update -qq >/dev/null && apt-get install -y -qq git >/dev/null
+              git config --global user.name ci && git config --global user.email ci@localhost
+              git config --global --add safe.directory "*"
+              pip install -q -r requirements.txt pytest pytest-xdist
+              python -m pytest -q -p no:cacheprovider -n auto'
+
   # Runs first; `publish` waits for it: the Forgejo code paths against the real Forgejo, in the scratch repository cory/strategy-live-scratch
   # (tests/test_forgejo_live.py). Needs the repository secret LIVE_TOKEN: the strategy-bot token, which has write access to that repository.
   live:
@@ -48,8 +70,9 @@ jobs:
           FORGEJO_LIVE_TOKEN: ${{ secrets.LIVE_TOKEN }}
           FORGEJO_LIVE_URL: ${{ github.server_url }}
         run: |
+          mkdir -p "$HOME/.cache/pip-strategy"
           docker run --rm --network host -e FORGEJO_LIVE_TOKEN -e FORGEJO_LIVE_URL -e PYTHONDONTWRITEBYTECODE=1 \
-            -v "$PWD":/w -w /w python:3.13-slim sh -c '
+            -v "$HOME/.cache/pip-strategy":/root/.cache/pip -v "$PWD":/w -w /w python:3.13-slim sh -c '
               apt-get update -qq >/dev/null && apt-get install -y -qq git >/dev/null
               pip install -q -r requirements.txt pytest
               python -m pytest tests/test_forgejo_live.py -v -p no:cacheprovider'
