@@ -733,6 +733,9 @@ def close_bug(bug_id: int, request: Request, body: dict = {}):
 
 # ── Live reload (SSE) ────────────────────────────────────────────────────────
 
+_EVENTS_IDLE_MS = 5000
+
+
 @router.get("/events")
 async def events(request: Request):
     s = _session(request)
@@ -750,8 +753,13 @@ async def events(request: Request):
         ]
         if not watch_paths:
             return
-        async for _ in awatch(*watch_paths):
-            yield "data: changed\n\n"
+        # Wake every few seconds even when nothing changed, so a client that went away ends its watcher
+        # then rather than at the next file change.
+        async for changes in awatch(*watch_paths, rust_timeout=_EVENTS_IDLE_MS, yield_on_timeout=True):
+            if await request.is_disconnected():
+                return
+            if changes:
+                yield "data: changed\n\n"
 
     return StreamingResponse(
         stream(),

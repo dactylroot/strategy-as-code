@@ -325,6 +325,31 @@ def test_events_stream_watches_the_scoped_project(client, program, monkeypatch):
     assert any("/cache/alpha/" in w for w in watched)      # the scoped project's clone, not the app's own files
 
 
+def test_events_stream_ends_when_the_client_has_gone(client, program, monkeypatch):
+    # The watcher wakes with no change on every idle timeout; the stream checks the client then and stops.
+    import app.routers.api as api_mod
+    from starlette.requests import Request
+    wakes = {"n": 0}
+
+    async def idle(*paths, **kw):
+        assert kw.get("yield_on_timeout") is True and kw.get("rust_timeout")
+        while True:
+            wakes["n"] += 1
+            yield set()
+
+    calls = {"n": 0}
+
+    async def gone_on_third_check(self):
+        calls["n"] += 1
+        return calls["n"] >= 3
+
+    monkeypatch.setattr(api_mod, "awatch", idle)
+    monkeypatch.setattr(Request, "is_disconnected", gone_on_third_check)
+    with client.stream("GET", "/p/alpha/api/events") as r:
+        assert r.status_code == 200 and r.read() == b""          # no change was seen, nothing was sent
+    assert wakes["n"] == 3
+
+
 def test_overview_rolls_up_program_initiatives(client, program, tmp_path):
     manifest = tmp_path / "PROGRAM.MD"
     manifest.write_text("""## Projects\n\n| Key | Repo / Path |\n| --- | --- |\n| alpha | x |\n| beta | y |\n
