@@ -211,7 +211,7 @@ def test_registry_refuses_a_cache_pointing_at_a_different_repo(tmp_path, origin)
 def test_registry_accepts_a_cache_whose_url_a_global_rewrite_maps(tmp_path, origin, monkeypatch):
     # A machine that reaches the forge through an ssh alias sets url.<alias>.insteadOf; the cache clone
     # keeps the manifest's URL in its config, and `git remote get-url` would report the rewritten one.
-    manifest_url = "https://forge.example/cory/demo.git"
+    manifest_url = "https://forge.example/acme/demo.git"
     cfg = tmp_path / "gitconfig"
     cfg.write_text(f'[url "{origin}"]\n\tinsteadOf = {manifest_url}\n')
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(cfg))

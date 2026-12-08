@@ -60,11 +60,11 @@ def test_repo_ref_follows_the_configured_forge():
     github, forgejo = get_forge({}), get_forge({**FORGEJO_ENV, "FORGE_HOSTS": "forge-alias"})
     assert github.repo_ref("https://github.com/o/r.git") == ("o", "r") and github.repo_ref("git@github.com:o/r") == ("o", "r")
     assert github.repo_ref("https://forge.example.com/o/r.git") is None
-    assert forgejo.repo_ref("https://forge.example.com/cory/revenue-funnel.git") == ("cory", "revenue-funnel")
-    assert forgejo.repo_ref("https://forge.example.com:3000/cory/x") == ("cory", "x")   # the port is ignored: ssh and web ports differ
-    assert forgejo.repo_ref("ssh://git@forge.example.com:2222/cory/x.git") == ("cory", "x")
-    assert forgejo.repo_ref("git@forge.example.com:cory/x.git") == ("cory", "x")
-    assert forgejo.repo_ref("forge-alias:cory/x.git") == ("cory", "x")             # an ssh alias named in FORGE_HOSTS
+    assert forgejo.repo_ref("https://forge.example.com/acme/revenue-funnel.git") == ("acme", "revenue-funnel")
+    assert forgejo.repo_ref("https://forge.example.com:3000/acme/x") == ("acme", "x")   # the port is ignored: ssh and web ports differ
+    assert forgejo.repo_ref("ssh://git@forge.example.com:2222/acme/x.git") == ("acme", "x")
+    assert forgejo.repo_ref("git@forge.example.com:acme/x.git") == ("acme", "x")
+    assert forgejo.repo_ref("forge-alias:acme/x.git") == ("acme", "x")             # an ssh alias named in FORGE_HOSTS
     assert forgejo.repo_ref("https://github.com/o/r.git") is None and forgejo.repo_ref("/srv/git/alpha.git") is None
 
 
@@ -77,11 +77,11 @@ def test_github_git_credential_is_unchanged():
 
 
 def test_forgejo_git_credential_names_the_forge_user_and_its_tls_trust():
-    env = _token_env({"GIT_TOKEN": "tok", "GIT_USERNAME": "cory", "FORGE_TLS_VERIFY": "/etc/ca.pem", **FORGEJO_ENV, "GIT_CONFIG_COUNT": "1"})
+    env = _token_env({"GIT_TOKEN": "tok", "GIT_USERNAME": "acme", "FORGE_TLS_VERIFY": "/etc/ca.pem", **FORGEJO_ENV, "GIT_CONFIG_COUNT": "1"})
     pairs = {env[f"GIT_CONFIG_KEY_{n}"]: env[f"GIT_CONFIG_VALUE_{n}"] for n in range(1, int(env["GIT_CONFIG_COUNT"]))}
     assert pairs["http.https://forge.example.com/.sslCAInfo"] == "/etc/ca.pem"
     import base64
-    assert pairs["http.https://forge.example.com/.extraheader"] == "Authorization: basic " + base64.b64encode(b"cory:tok").decode()
+    assert pairs["http.https://forge.example.com/.extraheader"] == "Authorization: basic " + base64.b64encode(b"acme:tok").decode()
     assert int(env["GIT_CONFIG_COUNT"]) == 3                                         # appended after the one already there
     off = _token_env({"GIT_TOKEN": "tok", "FORGE_TLS_VERIFY": "false", **FORGEJO_ENV})
     assert "false" in off.values()
@@ -94,7 +94,7 @@ def test_forgejo_git_credential_names_the_forge_user_and_its_tls_trust():
 def configured(monkeypatch, tmp_path):
     import app.config as cfg_mod
     monkeypatch.setattr(cfg_mod, "_runtime_project_dir", tmp_path)
-    monkeypatch.setattr(cfg_mod._base, "forge_repo", "cory/widgets")
+    monkeypatch.setattr(cfg_mod._base, "forge_repo", "acme/widgets")
     monkeypatch.setattr(cfg_mod._base, "git_token", "tok")
 
 
@@ -122,7 +122,7 @@ def test_forgejo_issue_is_created_with_label_ids_that_exist_first(forgejo, confi
     made_label = next(c for c in calls if c[0] == "POST" and c[1].endswith("/labels"))
     assert made_label[2] == {"name": "severity-high", "color": "d93f0b"}
     issue = next(c for c in calls if c[0] == "POST" and c[1].endswith("/issues"))
-    assert issue[1] == "https://forge.example.com/api/v1/repos/cory/widgets/issues"
+    assert issue[1] == "https://forge.example.com/api/v1/repos/acme/widgets/issues"
     assert issue[2]["labels"] == [9] and "**Reported by:** Ada" in issue[2]["body"]
     assert issue[3]["Authorization"] == "token tok"
 
@@ -132,7 +132,7 @@ def test_forgejo_existing_label_is_reused_not_recreated(forgejo, configured, mon
     monkeypatch.setattr(httpx, "get", lambda url, params=None, **kw: _Resp(200, [{"name": "severity-high", "id": 5}] if params["page"] == 1 else []))
     monkeypatch.setattr(httpx, "post", lambda url, json=None, **kw: (posted.append(url), _Resp(201, {"number": 1}))[1])
     forge_issues._create_issue(_bug())
-    assert posted == ["https://forge.example.com/api/v1/repos/cory/widgets/issues"]
+    assert posted == ["https://forge.example.com/api/v1/repos/acme/widgets/issues"]
 
 
 def test_forgejo_listing_pages_until_an_empty_page_and_asks_for_issues_only(forgejo, configured, monkeypatch):
@@ -164,14 +164,14 @@ def test_forgejo_closes_without_a_state_reason(forgejo, configured, monkeypatch)
     sent = {}
     monkeypatch.setattr(httpx, "patch", lambda url, json=None, headers=None, timeout=None, **kw: (sent.update(url=url, json=json), _Resp(200))[1])
     forge_issues._close_issue("12", 3)
-    assert sent == {"url": "https://forge.example.com/api/v1/repos/cory/widgets/issues/12", "json": {"state": "closed"}}
+    assert sent == {"url": "https://forge.example.com/api/v1/repos/acme/widgets/issues/12", "json": {"state": "closed"}}
 
 
 def test_github_closes_with_its_state_reason(configured, monkeypatch):
     sent = {}
     monkeypatch.setattr(httpx, "patch", lambda url, json=None, headers=None, timeout=None: (sent.update(url=url, json=json), _Resp(200))[1])
     forge_issues._close_issue("12", 3)
-    assert sent["url"] == "https://api.github.com/repos/cory/widgets/issues/12" and sent["json"]["state_reason"] == "completed"
+    assert sent["url"] == "https://api.github.com/repos/acme/widgets/issues/12" and sent["json"]["state_reason"] == "completed"
 
 
 def test_forgejo_screenshot_goes_up_as_multipart_to_the_api_host(forgejo, configured, monkeypatch, tmp_path):
@@ -187,7 +187,7 @@ def test_forgejo_screenshot_goes_up_as_multipart_to_the_api_host(forgejo, config
 
     monkeypatch.setattr(httpx, "post", fake_post)
     assert forge_issues._upload_screenshot_asset(3, shot) == "https://forge.example.com/attachments/abc"
-    assert sent["url"] == "https://forge.example.com/api/v1/repos/cory/widgets/releases/11/assets" and sent["params"] == {"name": "bug-3.png"}
+    assert sent["url"] == "https://forge.example.com/api/v1/repos/acme/widgets/releases/11/assets" and sent["params"] == {"name": "bug-3.png"}
     assert sent["files"]["attachment"] == ("bug-3.png", b"\x89PNG", "image/png") and sent["headers"]["Authorization"] == "token tok"
 
 
@@ -209,13 +209,13 @@ def _forgejo_client(handler):
 
 @pytest.fixture()
 def forgejo_project(forgejo):
-    return Registry([ProjectSpec(key="f", repo="https://forge.example.com/cory/plan.git", mode="branch")]).get("f")
+    return Registry([ProjectSpec(key="f", repo="https://forge.example.com/acme/plan.git", mode="branch")]).get("f")
 
 
 def test_forgejo_pull_request_is_found_by_branch_since_its_list_has_no_filter(forgejo_project):
     calls = []
-    other = {"number": 4, "html_url": "https://forge.example.com/cory/plan/pulls/4", "head": {"ref": "feature"}, "base": {"ref": "main"}}
-    mine = {"number": 9, "html_url": "https://forge.example.com/cory/plan/pulls/9", "head": {"ref": "planning"}, "base": {"ref": "main"}}
+    other = {"number": 4, "html_url": "https://forge.example.com/acme/plan/pulls/4", "head": {"ref": "feature"}, "base": {"ref": "main"}}
+    mine = {"number": 9, "html_url": "https://forge.example.com/acme/plan/pulls/9", "head": {"ref": "planning"}, "base": {"ref": "main"}}
 
     def handler(request):
         body = json.loads(request.content) if request.content else None
@@ -227,7 +227,7 @@ def test_forgejo_pull_request_is_found_by_branch_since_its_list_has_no_filter(fo
     made = pr.ensure_pull_request(forgejo_project, "main", ["a (Ada)"], client=_forgejo_client(handler))
     assert made == pr.PullRequest(9, mine["html_url"], False)
     assert [c[2]["page"] for c in calls if c[0] == "GET"] == ["1", "2", "3"] and all(c[2]["state"] == "open" for c in calls if c[0] == "GET")
-    assert any(c[0] == "PATCH" and c[1] == "/api/v1/repos/cory/plan/pulls/9" for c in calls)
+    assert any(c[0] == "PATCH" and c[1] == "/api/v1/repos/acme/plan/pulls/9" for c in calls)
 
 
 def test_forgejo_opens_a_pull_request_when_none_matches(forgejo_project):
@@ -237,17 +237,17 @@ def test_forgejo_opens_a_pull_request_when_none_matches(forgejo_project):
         calls.append((request.method, request.url.path, json.loads(request.content) if request.content else None))
         if request.method == "GET":
             return httpx.Response(200, json=[])
-        return httpx.Response(201, json={"number": 5, "html_url": "https://forge.example.com/cory/plan/pulls/5"})
+        return httpx.Response(201, json={"number": 5, "html_url": "https://forge.example.com/acme/plan/pulls/5"})
 
     made = pr.ensure_pull_request(forgejo_project, "main", ["a (Ada)"], client=_forgejo_client(handler))
-    assert made == pr.PullRequest(5, "https://forge.example.com/cory/plan/pulls/5", True)
+    assert made == pr.PullRequest(5, "https://forge.example.com/acme/plan/pulls/5", True)
     post = next(c for c in calls if c[0] == "POST")
-    assert post[1] == "/api/v1/repos/cory/plan/pulls" and post[2]["head"] == "planning" and post[2]["base"] == "main"
+    assert post[1] == "/api/v1/repos/acme/plan/pulls" and post[2]["head"] == "planning" and post[2]["base"] == "main"
 
 
 def test_pull_requests_are_only_for_repositories_on_the_configured_forge(forgejo, monkeypatch):
     monkeypatch.setenv("GIT_TOKEN", "t")
-    mine = Registry([ProjectSpec(key="f", repo="https://forge.example.com/cory/plan.git", mode="branch")]).get("f")
+    mine = Registry([ProjectSpec(key="f", repo="https://forge.example.com/acme/plan.git", mode="branch")]).get("f")
     theirs = Registry([ProjectSpec(key="g", repo="https://github.com/o/r.git", mode="branch")]).get("g")
     assert pr.enabled(mine) and not pr.enabled(theirs)
 
