@@ -83,6 +83,11 @@ def run_git(cwd: Path | None, args: list[str], *, env: dict | None = None, check
     return result.stdout.strip()
 
 
+def _resolved(url: str) -> str:
+    """`url` as git will reach it, after the url.<base>.insteadOf rules of this environment. Local: no network."""
+    return run_git(None, ["ls-remote", "--get-url", url], check=False) or url
+
+
 def run_git_bytes(cwd: Path | None, args: list[str], *, env: dict | None = None) -> bytes:
     full_env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
     full_env.update(_token_env(full_env))
@@ -379,8 +384,13 @@ class Registry:
                 # so a machine that reaches the forge through an ssh alias never matches the manifest.
                 current = project.git("config", "--get", "remote.origin.url", check=False)
                 if current != project.spec.repo:
-                    raise RegistryError(
-                        f"{key}: cache clone points at {current!r}, manifest says {project.spec.repo!r}")
+                    # The manifest may spell the same repository another way (an ssh alias the deployment maps
+                    # with url.<base>.insteadOf). Where git resolves both to one address, follow the manifest.
+                    if current and _resolved(current) == _resolved(project.spec.repo):
+                        project.git("remote", "set-url", "origin", project.spec.repo)
+                    else:
+                        raise RegistryError(
+                            f"{key}: cache clone points at {current!r}, manifest says {project.spec.repo!r}")
                 self._configure(project)
                 return project
             if project.path.exists() and any(project.path.iterdir()):
