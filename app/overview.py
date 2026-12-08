@@ -48,6 +48,7 @@ class ProjectSummary:
     last_fetch_age: int | None = None    # seconds since the last successful fetch
     last_push_age: int | None = None
     sync_error: str | None = None
+    sync_conflict: tuple[str, ...] = ()   # files the default branch cannot merge into the planning branch
     pushes: int = 0
     blocked: list[str] = field(default_factory=list)   # "project:WBS waits on dep:WBS"
     inbox_count: int = 0
@@ -212,6 +213,7 @@ def _summarize(key: str) -> ProjectSummary:
         s.last_fetch_age = int(now - st.last_fetch) if st.last_fetch else None
         s.last_push_age = int(now - st.last_push) if st.last_push else None
         s.sync_error = st.last_error
+        s.sync_conflict = tuple(st.conflict_files)
         s.pushes = st.pushes
         s.pr_url = st.pr_url or ""
         root = project.planning_root

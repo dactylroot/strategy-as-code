@@ -494,6 +494,25 @@ def transform_add_initiative(text: str, name: str, kind: str = "minor", members=
     return "\n".join(lines)
 
 
+def _place_field(block: list[str], mblock: list[str], field: str, new: list[str]) -> tuple[list[str], list[str]]:
+    """Put `field`'s new lines where its old lines were; a field the block does not have yet goes
+    after the fields that come before it in _FIELD_ORDER (else before those after it, else under
+    the heading). Other lines keep their places."""
+    at = [i for i in range(1, len(block)) if _line_field(mblock[i]) == field]
+    if at:
+        pos = at[0]
+    else:
+        rank = _FIELD_ORDER.index(field)
+        before = [i for i in range(1, len(block)) if (_line_field(mblock[i]) or "") in _FIELD_ORDER[:rank]]
+        after = [i for i in range(1, len(block)) if (_line_field(mblock[i]) or "") in _FIELD_ORDER[rank + 1:]]
+        pos = before[-1] + 1 if before else after[0] if after else 1
+    drop = set(at)
+    keep_b = [l for i, l in enumerate(block) if i not in drop]
+    keep_m = [l for i, l in enumerate(mblock) if i not in drop]
+    pos -= sum(d < pos for d in drop)
+    return keep_b[:pos] + new + keep_b[pos:], keep_m[:pos] + new + keep_m[pos:]
+
+
 def transform_update_initiative(text: str, name: str, kind: str | None = None, members=None, aliases=None,
                                 excludes=None, draft: bool | None = None, goal: str | None = None,
                                 success: str | None = None, asks=None, owner: str | None = None,
@@ -513,11 +532,8 @@ def transform_update_initiative(text: str, name: str, kind: str | None = None, m
     if created is not None and any(_line_field(l) == "created" for l in mblock[1:]):
         created = None
     changed = _field_lines(goal, success, aliases, excludes, asks, owner, created)
-    if changed:
-        keep = [i for i in range(len(block)) if i == 0 or _line_field(mblock[i]) not in changed]
-        block, mblock = [block[i] for i in keep], [mblock[i] for i in keep]
-        block[1:1] = [l for f in _FIELD_ORDER for l in changed.get(f, [])]
-        mblock[1:1] = block[1:1 + sum(len(v) for v in changed.values())]
+    for f in (f for f in _FIELD_ORDER if f in changed):
+        block, mblock = _place_field(block, mblock, f, changed[f])
     if members is not None:
         want = _check_members(members)
         have = {}

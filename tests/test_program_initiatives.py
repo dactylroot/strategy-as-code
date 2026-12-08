@@ -209,3 +209,38 @@ def test_asks_are_listed_dependencies_first_and_know_what_they_wait_on(reg):
     (v,) = overview.unified_initiatives([_project("web", {}), _project("api", {})])[0]
     assert [a["project"] for a in v.asks] == ["api", "web"]
     assert [a["waiting_on"] for a in v.asks] == [[], ["api"]]
+
+
+_BLOCK = """## Initiatives
+
+### Cutover (Major)
+Owner: a@example.com
+Created: 2026-12-05
+Goal: G
+Success: old
+Ask renewals: hint
+- renewals:1.1
+
+## Backlog
+"""
+
+
+def test_updating_a_field_keeps_it_where_it_was():
+    from app.manifest import transform_update_initiative
+    out = transform_update_initiative(_BLOCK, "Cutover", success="new")
+    assert out == _BLOCK.replace("Success: old", "Success: new")
+
+
+def test_a_new_field_goes_in_its_place_among_the_others():
+    from app.manifest import transform_update_initiative
+    out = transform_update_initiative(_BLOCK.replace("Success: old\n", ""), "Cutover", success="added")
+    assert out == _BLOCK.replace("Success: old", "Success: added")
+    out = transform_update_initiative(_BLOCK, "Cutover", aliases=["Renewals Move"])
+    assert "Success: old\nAliases: Renewals Move\nAsk renewals: hint" in out
+
+
+def test_owner_and_created_stay_above_goal_when_set_later():
+    from app.manifest import transform_update_initiative
+    bare = _BLOCK.replace("Owner: a@example.com\nCreated: 2026-12-05\n", "")
+    out = transform_update_initiative(bare, "Cutover", owner="b@example.com", created="2026-12-08")
+    assert "### Cutover (Major)\nOwner: b@example.com\nCreated: 2026-12-08\nGoal: G\nSuccess: old" in out

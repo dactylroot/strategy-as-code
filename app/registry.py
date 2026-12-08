@@ -35,6 +35,10 @@ class RegistryError(RuntimeError):
 class SyncConflict(RegistryError):
     """The remote's default branch cannot be merged into the planning branch."""
 
+    def __init__(self, message: str, files: list[str] | None = None):
+        super().__init__(message)
+        self.files = list(files or [])
+
 
 class GitError(RegistryError):
     def __init__(self, args: list[str], stderr: str):
@@ -98,6 +102,7 @@ class SyncStatus:
     last_error: str | None = None
     pushes: int = 0
     pr_url: str | None = None      # open pull request for the planning branch, once known
+    conflict_files: list[str] = field(default_factory=list)   # files the default branch cannot merge into the planning branch
 
 
 @dataclass
@@ -207,11 +212,14 @@ class Project:
                     env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
                 )
                 if merged.returncode != 0:
+                    files = self.git("diff", "--name-only", "--diff-filter=U", check=False).splitlines()
                     self.git("merge", "--abort", check=False)
                     self.git("reset", "-q", "--hard", source)
+                    self.status.conflict_files = files
                     raise SyncConflict(
                         f"{self.key}: cannot merge {base} into {target}: "
-                        f"{(merged.stderr or merged.stdout).strip()}")
+                        f"{(merged.stderr or merged.stdout).strip()}", files)
+        self.status.conflict_files = []
         sha = self.git("rev-parse", "HEAD")
         self.status.sha = sha
         self.status.last_fetch = time.time()
@@ -393,7 +401,8 @@ class Registry:
         info = project.path / ".git" / "info"
         info.mkdir(exist_ok=True)
         (info / "attributes").write_text(
-            "PRODUCT.MD merge=strategy-rows\nBUGS.MD merge=strategy-rows\n", encoding="utf-8")
+            "PRODUCT.MD merge=strategy-rows\nBUGS.MD merge=strategy-rows\nABOUT.MD merge=strategy-rows\n",
+            encoding="utf-8")
         from . import assets
         # Screenshots never enter the project's history; see assets.py.
         (info / "exclude").write_text("\n".join(assets.EXCLUDE) + "\n", encoding="utf-8")

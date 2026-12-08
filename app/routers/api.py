@@ -1015,6 +1015,27 @@ async def program_feature_action(body: ProgramFeatureAction, request: Request):
             "ok": all(r.ok for r in results), "failed": sum(not r.ok for r in results)}
 
 
+@router.post("/program/projects/{key}/resolve-sync")
+async def resolve_sync(key: str, request: Request):
+    """Unblock a planning branch the default branch cannot merge into: merge it, keeping the
+    planning branch's lines where they conflict. The response lists the incoming lines left out."""
+    from .. import sync_resolve
+    from ..registry import RegistryError
+    registry = _scope.get_registry()
+    if registry is None or _scope.scope_key():
+        raise HTTPException(status_code=404, detail="Program actions are only available on the program.")
+    identity = getattr(request.state, "identity", None)
+    if identity is not None and not _hub.may_manage(identity):
+        raise HTTPException(status_code=403, detail="Only hub admins can resolve a sync conflict.")
+    if key not in registry:
+        raise HTTPException(status_code=404, detail=f"unknown project {key!r}")
+    try:
+        result = await run_in_threadpool(sync_resolve.keep_planning, registry, key, request_actor(request))
+    except RegistryError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+    return result.as_dict()
+
+
 # ── Program initiatives: read the rolled-up list; draft, change, send and remove them in the manifest ──
 
 from typing import Literal                                    # noqa: E402

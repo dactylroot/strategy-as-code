@@ -140,7 +140,8 @@ def test_publish_change_and_remove(client, prog):
     r = client.patch("/api/program/initiatives/Search Overhaul", json={"draft": False, "goal": "Better.", "asks": []}, headers=H)
     assert r.status_code == 200
     text = show(o["manifest"], "PROGRAM.MD")
-    assert "### Search Overhaul (Major)\nGoal: Better.\n" in text and "Ask " not in text and "Success: Under 300 ms" in text
+    assert "### Search Overhaul (Major)\nOwner: planner@example.com\nCreated: " in text and "Ask " not in text
+    assert "\nGoal: Better.\nSuccess: Under 300 ms" in text      # a changed field keeps its place below Owner and Created
     assert client.delete("/api/program/initiatives/Search Overhaul", headers=H).status_code == 200
     assert "Search Overhaul" not in show(o["manifest"], "PROGRAM.MD") and "| beta |" in show(o["manifest"], "PROGRAM.MD")
     assert client.delete("/api/program/initiatives/Search Overhaul", headers=H).status_code == 422

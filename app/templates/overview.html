@@ -321,7 +321,12 @@
               {% if p.last_push_age is not none %} · last write {{ p.last_push_age }}s ago{% endif %}<br>
               {{ p.mode }}{% if p.branch %} · <code>{{ p.branch }}</code>{% endif %}{% if p.pr_url %} · <a href="{{ p.pr_url }}" target="_blank" rel="noopener">pull request</a>{% endif %}{% if p.sha %} · <code>{{ p.sha }}</code>{% endif %}
               {% if p.stale %}<span class="warn"> · could not refresh, showing older data</span>{% endif %}
-              {% if p.sync_error and not p.error %}<div class="bad">last sync error: {{ p.sync_error }}</div>{% endif %}
+              {% if p.sync_conflict %}
+              <div class="bad sync-conflict" data-key="{{ p.key }}">
+                <code>{{ p.branch }}</code> cannot take the default branch's changes: conflicts in {{ p.sync_conflict | join(', ') }}. Reads show older data and writes are refused until this is resolved.
+                {% if can_manage %}<br><button type="button" class="btn btn-ghost resolve-go">Merge, keeping {{ p.branch }} where they conflict</button> <span class="muted resolve-msg">The lines left out are listed here and in the commit.</span>{% endif %}
+              </div>
+              {% elif p.sync_error and not p.error %}<div class="bad">last sync error: {{ p.sync_error }}</div>{% endif %}
             </div>
           </div>
         </div>
@@ -499,6 +504,20 @@
         });
       }
       document.querySelectorAll('.prog form.ini-form').forEach(inForm);
+      document.querySelectorAll('.prog .sync-conflict').forEach(function (box) {
+        var go = box.querySelector('.resolve-go'), msg = box.querySelector('.resolve-msg');
+        if (!go) return;
+        go.addEventListener('click', async function () {
+          go.disabled = true; msg.textContent = 'Merging\u2026';
+          try {
+            var r = await fetch('{{ projects_url() }}'.replace(/\/p$/, '') + '/api/program/projects/' + encodeURIComponent(box.dataset.key) + '/resolve-sync', { method: 'POST' });
+            var d = await r.json();
+            if (!r.ok) throw new Error(d.detail || r.status);
+            var lost = Object.keys(d.dropped || {}).map(function (f) { return f + ': ' + d.dropped[f].join(' / '); });
+            msg.textContent = (d.merged ? 'Merged.' : 'Nothing to resolve any more.') + (lost.length ? ' Left out: ' + lost.join('; ') : ' Nothing was left out.');
+          } catch (e) { msg.textContent = 'Not merged: ' + e.message; go.disabled = false; }
+        });
+      });
       document.querySelectorAll('.prog .send').forEach(function (box) {
         var go = box.querySelector('.send-go'), msg = box.querySelector('.send-msg');
         go.addEventListener('click', async function () {

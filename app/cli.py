@@ -24,10 +24,10 @@ Every command is one commit pushed to the project's planning target (see
 `app.writer.edit`); nothing is edited in the caller's working tree, so it is
 safe to run from a feature branch. `initiative` commands change the program
 manifest's Initiatives section instead (the manifest repository when
-PROGRAM_MANIFEST_REPO is set, else the PROGRAM.MD file found as below). The program manifest comes from --manifest,
-$STRATEGY_MANIFEST, or the nearest PROGRAM.MD at or below a parent of the
-current directory (including a program-planning/ clone beside the projects). Pass --chart to regenerate docs/wbs.* in the same commit;
-it is off by default.
+PROGRAM_MANIFEST_REPO is set, else the PROGRAM.MD file found as below). The program manifest comes from --manifest
+(a path, or the URL of the repository holding PROGRAM.MD), $STRATEGY_MANIFEST, or the nearest PROGRAM.MD at or
+below a parent of the current directory. With none of these the repository is standalone: edit its files directly.
+Pass --chart to regenerate docs/wbs.* in the same commit; it is off by default.
 """
 from __future__ import annotations
 import argparse
@@ -79,7 +79,39 @@ def find_manifest(explicit: str | None, start: Path | None = None) -> Path:
         for rel in ("PROGRAM.MD", "program/PROGRAM.MD", "program-planning/PROGRAM.MD"):
             if (d / rel).is_file():
                 return d / rel
-    raise CliError("no PROGRAM.MD found; pass --manifest or set STRATEGY_MANIFEST")
+    raise CliError("no PROGRAM.MD found. If this project belongs to a program, pass --manifest <path or repository URL> "
+                   "and -p <project key>; otherwise it is standalone: edit PRODUCT.MD and BUGS.MD directly")
+
+
+def _is_repo(candidate: str) -> bool:
+    """A manifest given as a repository to clone rather than a file: a URL, or an scp-style `host:path`
+    that is not a local path."""
+    if _manifest._is_url(candidate):
+        return True
+    return (re.match(r"^[\w.-]+:[^/\\]", candidate) is not None
+            and not Path(candidate).expanduser().exists() and not re.match(r"^[A-Za-z]:[\\/]", candidate))
+
+
+def _repo_cache(repo: str) -> Path:
+    """Each manifest repository gets its own cache folder, so two programs with a project key in common
+    never share a clone."""
+    from .registry import default_cache_dir
+    slug = re.sub(r"[^\w.-]+", "_", _manifest.repo_identity(repo).split("#")[0]).strip("_")
+    return default_cache_dir() / "programs" / slug
+
+
+def open_registry(explicit: str | None) -> Registry:
+    """The program named by --manifest or $STRATEGY_MANIFEST (a file, a folder, or a repository URL),
+    else the nearest PROGRAM.MD."""
+    candidate = explicit or os.environ.get("STRATEGY_MANIFEST")
+    if candidate and _is_repo(candidate):
+        from .config import settings
+        try:
+            return Registry.from_manifest_repo(candidate, settings.program_manifest_path, settings.program_manifest_branch,
+                                               cache_dir=_repo_cache(candidate), nested_depth=settings.program_nested_depth)
+        except (RegistryError, ManifestError) as exc:
+            raise CliError(f"cannot read the manifest from {candidate}: {exc}") from exc
+    return Registry.from_manifest(find_manifest(explicit))
 
 
 def _git_config(key: str) -> str:
@@ -190,7 +222,7 @@ def _mentions(text: str, wbs: str) -> int:
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="strategy", description=__doc__.split("\n\n")[0])
-    p.add_argument("--manifest", help="path to PROGRAM.MD (or its folder)")
+    p.add_argument("--manifest", help="PROGRAM.MD: a path (file or folder) or the URL of the repository holding it")
     p.add_argument("--project", "-p", help="project key from the manifest")
     p.add_argument("--message", "-m", help="commit message (default: describes the change)")
     p.add_argument("--chart", action="store_true", help="also regenerate docs/wbs.* in the same commit")
@@ -323,6 +355,9 @@ def build_parser() -> argparse.ArgumentParser:
     dp.add_argument("project"); dp.add_argument("--up", action="store_true")
     dp.add_argument("--depth", type=int, default=MAX_DEPTH, help=f"levels to follow, at most {MAX_DEPTH}")
 
+    sy = top.add_parser("sync", help="the planning branch's merge of the default branch").add_subparsers(dest="action", required=True)
+    sy.add_parser("resolve", help="merge the default branch into a stuck planning branch, keeping the planning side where they conflict; lists what was left out")
+
     md = top.add_parser("merge-driver").add_subparsers(dest="action", required=True)
     mi = md.add_parser("install", help="register the field-level merge driver in the current git repository")
     mi.add_argument("--repo", default=".")
@@ -337,11 +372,11 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 DRIVER_NAME = "strategy-rows"
-_ATTRIBUTES = ("PRODUCT.MD", "BUGS.MD")
+_ATTRIBUTES = ("PRODUCT.MD", "BUGS.MD", "ABOUT.MD")
 
 
 def install_merge_driver(repo: Path) -> str:
-    """Point git at the field-level merge driver for PRODUCT.MD and BUGS.MD.
+    """Point git at the field-level merge driver for PRODUCT.MD, BUGS.MD and ABOUT.MD.
 
     The git config is local to the clone (each developer runs this once); the
     .gitattributes lines are committed so the file names are tracked with the code.
@@ -366,8 +401,7 @@ def install_merge_driver(repo: Path) -> str:
             + (f"; added {len(missing)} line(s) to .gitattributes (commit it)" if missing else "; .gitattributes already set"))
 
 
-def _run_deps(manifest: Path, args: argparse.Namespace) -> str:
-    reg = Registry.from_manifest(manifest)
+def _run_deps(reg: Registry, args: argparse.Namespace) -> str:
     reg.expand()
     visits = walk(reg.specs(), args.project, "up" if args.up else "down", args.depth)
     lines = []
@@ -385,7 +419,7 @@ def _program_registry(args: argparse.Namespace) -> Registry:
         reg = Registry.from_manifest_repo(settings.program_manifest_repo, settings.program_manifest_path,
                                           settings.program_manifest_branch, nested_depth=settings.program_nested_depth)
     else:
-        reg = Registry.from_manifest(find_manifest(args.manifest))
+        reg = open_registry(args.manifest)
     reg.expand()
     return reg
 
@@ -507,6 +541,23 @@ def _parse_feature(spec: str) -> NewFeature:
     return NewFeature(wbs_prefix=prefix.strip(), name=name.strip(), value=value)
 
 
+def _run_sync_resolve(reg: Registry, key: str, actor: Actor) -> str:
+    from . import sync_resolve
+    try:
+        result = sync_resolve.keep_planning(reg, key, actor)
+    except RegistryError as exc:
+        raise CliError(str(exc)) from exc
+    if not result.merged:
+        return f"{key}: the default branch merges cleanly; nothing to resolve"
+    lines = [f"{key}: merged @ {result.sha[:7]}, kept the planning side in {', '.join(result.files)}"]
+    for path, lost in result.dropped.items():
+        lines.append(f"  left out of {path}:")
+        lines += [f"    {line}" for line in lost]
+    if not result.dropped:
+        lines.append("  nothing was left out")
+    return "\n".join(lines)
+
+
 def _run_pr(reg: Registry, key: str) -> str:
     project = reg.refresh(key)
     if project.spec.mode != "branch":
@@ -544,10 +595,10 @@ def run(args: argparse.Namespace) -> str:
     if args.resource == "merge-driver":
         return install_merge_driver(Path(args.repo))
     if args.resource == "deps":
-        return _run_deps(find_manifest(args.manifest), args)
+        return _run_deps(open_registry(args.manifest), args)
     if args.resource == "initiative" and args.action != "complete":
         return _run_initiative(args)
-    reg = Registry.from_manifest(find_manifest(args.manifest))
+    reg = open_registry(args.manifest)
     reg.expand()
     key = _pick_project(reg, args.project)
     if args.resource == "pr":
@@ -555,6 +606,8 @@ def run(args: argparse.Namespace) -> str:
     actor = resolve_actor()
     if args.resource == "initiative":
         return _run_complete(reg, key, actor, args)
+    if args.resource == "sync":
+        return _run_sync_resolve(reg, key, actor)
     if args.resource == "inbox":
         return _run_inbox(reg, key, actor, args)
     if args.resource == "structure":

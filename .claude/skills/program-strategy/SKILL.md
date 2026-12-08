@@ -84,7 +84,14 @@ Marking a feature Complete sets it to `Live`, so it lands in **Review** and stay
 
 How a status, notes, score or bug change reaches the markdown files depends on whether the project belongs to a **program**.
 
-**Program mode** - a `PROGRAM.MD` manifest lists this repository. Look for it at or above the working directory, in a `program/` folder there, or at `$STRATEGY_MANIFEST`; the project's key is the manifest row whose `Repo / Path` is this repository. In program mode PRODUCT.MD and BUGS.MD are shared with other writers (the web UI, other developers), so **do not edit them in the working tree** - least of all on a feature branch, where the edit collides with the same row changed elsewhere. Use the `strategy` CLI instead. It applies the change to the latest copy of the file on the project's planning branch, commits it as you, and pushes it straight to the planning branch. No pull request is needed or opened for planning changes, and any pull request for the feature contains only code:
+**Which mode applies is something you remember, not something the repository says.** A project does not record which program it belongs to. Its program is a manifest (`PROGRAM.MD`, as a path or as the URL of the repository holding it) and the project's key in it (the row whose `Repo / Path` is this repository). Keep both in your memory for this project:
+
+- **Check memory first.** If it names this repository's manifest and key, the project is in program mode: pass `--manifest <path or URL>` and `-p <key>` on every CLI call.
+- **Save them as soon as you learn them** in the normal course of work. The user names the program, you work in the program's repository or run `$S initiative` there, you see a manifest location (a `PROGRAM_MANIFEST_REPO` setting in a deployment file, a `PROGRAM.MD` beside the projects, the program's web UI), or a CLI call succeeds with them. Save the manifest location and the key, never a copy of the manifest.
+- **Never ask the user** whether the project belongs to a program or where its manifest lives.
+- **If memory has neither, the project is standalone** (below). Do not search for a manifest, and do not write to a planning branch by hand (a temporary worktree, a commit on `planning`): only the CLI writes to a planning branch.
+
+**Program mode** - your memory names this repository's manifest and key. In program mode PRODUCT.MD and BUGS.MD are shared with other writers (the web UI, other developers), so **do not edit them in the working tree** - least of all on a feature branch, where the edit collides with the same row changed elsewhere. Use the `strategy` CLI instead. It applies the change to the latest copy of the file on the project's planning branch, commits it as you, and pushes it straight to the planning branch. No pull request is needed or opened for planning changes, and any pull request for the feature contains only code:
 
 ```bash
 S=<skill-dir>/scripts/strategy
@@ -123,7 +130,8 @@ $S bug status 12 resolved --fix 0.4.2   # open | investigating | resolved
 $S bug close  12 --resolved-in 0.4.2    # only after UAT confirms the fix
 ```
 
-- Add `-p <key>` when the manifest lists several projects, and `--manifest <path>` if it is not found automatically.
+- Pass `--manifest <path or repository URL>` and `-p <key>` from memory on every call. A repository URL is cloned into the CLI's cache, so no local copy of the program is needed.
+- If a write fails with "cannot merge main into planning", the planning branch is stuck on a conflict with edits made on the default branch (typically standalone edits). Tell the user; with their go-ahead, `$S sync resolve -p <key>` merges anyway, keeping the planning side where the two conflict, and prints the lines it left out. Relay that list. The program Overview offers the same as a button.
 - The commit author is read from `$STRATEGY_ACTOR` (`Name <email>`) or git `user.name`/`user.email`.
 - The CLI needs the strategy-as-code requirements installed; if it fails with an import error, point `STRATEGY_PYTHON` at a Python that has them.
 - After a CLI write the working-tree copy of the file is stale (the change lives only on the planning branch, which is never merged into the code branch). Do not re-read it as current state or "fix" it by hand; read the planning branch (`git fetch`, then `git show <branch>:PRODUCT.MD`) or the web UI.
@@ -131,7 +139,7 @@ $S bug close  12 --resolved-in 0.4.2    # only after UAT confirms the fix
 - `feature move` prints notes about references it cannot update (other mentions of the old code in notes or Known Gaps, and initiatives in other projects or the manifest that cite `key:old`). Relay those to the user.
 - The CLI covers program initiatives (`$S initiative ...`, below) and the WBS structure (`$S structure ...`) and a feature's membership in a project initiative in ABOUT.MD (`$S feature initiative`), but not the rest of ABOUT.MD (backlog and changelog) or the prose sections (summary, users, scope summary, workflows). Edit the Product Scope text directly (it is prose) but keep it aligned with the WBS as described under PRODUCT.MD. Make those edits directly, say that you did, and expect to reconcile them with the planning branch. Never edit the `## Initiatives` section of `PROGRAM.MD` by hand; use `$S initiative`.
 - User submissions wait as files under `.planning/inbox/` and are triaged with `$S inbox list`, `inbox promote <id> [--prefix 1.2]`, `inbox decline <id> --reason "..."`, `inbox duplicate <id> --of <ref>` and `inbox sweep`. Promote and decline only when the user asks you to triage; never edit those files by hand. An item of type `initiative` is a planning task from the program (see Program initiatives): `inbox promote` refuses it; resolve it with `inbox breakout` or `inbox decline`.
-- Run `$S merge-driver install` once in a clone (and commit the `.gitattributes` lines it adds) so that merging branches combines PRODUCT.MD and BUGS.MD row by row instead of conflicting.
+- Run `$S merge-driver install` once in a clone (and commit the `.gitattributes` lines it adds) so that merging branches combines PRODUCT.MD and BUGS.MD row by row, and ABOUT.MD list by list, instead of conflicting.
 - Do not regenerate the WBS chart as part of these changes; `--chart` exists, but only use it when the user asks.
 
 **Initiatives are for stakeholders.** An initiative is an outcome someone outside the team asked for or will judge, with a Goal, Success criteria and an Owner. It is what leadership and stakeholders read on the program overview, and where they propose new work, so keep the list short:
@@ -167,7 +175,7 @@ $S initiative remove "Search Overhaul"
 $S initiative send "Search Overhaul" [--only alpha] [--ordered]   # file each ask's planning task in that project's inbox
 ```
 
-`add` creates a draft unless you pass `--publish`. On `set`, a flag you leave out is unchanged; an empty value (`--goal ""`) removes that line, and `--ask` replaces every ask. `send` skips an ask whose task is already open and sends it again if the project declined it; `--ordered` holds a project until the projects it depends on (see Depends On) have defined their part. The manifest is the repository named by `$PROGRAM_MANIFEST_REPO` when that is set (the commit is by you, pushed), else the `PROGRAM.MD` file found as above, which is written in place without history. Only the user decides to create, change, send or remove an initiative; do not do it on your own.
+`add` creates a draft unless you pass `--publish`. On `set`, a flag you leave out is unchanged; an empty value (`--goal ""`) removes that line, and `--ask` replaces every ask. `send` skips an ask whose task is already open and sends it again if the project declined it; `--ordered` holds a project until the projects it depends on (see Depends On) have defined their part. The manifest is the repository named by `$PROGRAM_MANIFEST_REPO` when that is set (the commit is by you, pushed), else the manifest you pass with `--manifest` (a repository URL is committed and pushed; a file is written in place without history). Only the user decides to create, change, send or remove an initiative; do not do it on your own.
 
 **A planning task in your project.** `$S inbox list -p <key>` shows a planning task as type `initiative`, titled `Plan: <name>`. Its body gives the goal, success criteria and what other projects were asked. Your part is to define requirements here, not to build anything: break it out into features in this project's WBS, which lists them under the initiative in this project's ABOUT.MD (created, with the program's Major/Minor tag, if missing), all in one commit:
 
@@ -181,7 +189,9 @@ Search the project's PRODUCT.MD for features that already belong to the initiati
 
 **Asking about the whole program.** When the user asks about program scope (what depends on what, which initiative is blocked, how a feature in one project affects another), read the `PROGRAM.MD` manifest first: its Projects table gives each project's role and `Depends On`, and its `## Initiatives` section lists cross-project members as `project:WBS`. Then read each member project's own PRODUCT.MD from its planning branch, or use the program Overview page (`/p`) if the web UI is running. Recurse depth-first through `Depends On`, stop at a project already visited, and stay within three levels; `strategy deps <project> [--up]` does that walk for you and enforces the limits. Reading is free; change another project's files only when the user asks for that project by name, and then through that project's own `-p <key>`.
 
-**Standalone** - no manifest lists this repository. Edit the files directly in the working tree, as described in the sections below.
+**Standalone** - your memory names no program for this repository. Edit the files directly in the working tree, as described in the sections below.
+
+If the repository has a `planning` branch, someone may have changed these files there since your copy (another developer, the web UI). Before changing a row, read that branch's copy (`git fetch`, then `git show origin/planning:BUGS.MD`) and change only the fields you mean to change, leaving the rest of the row as it is on `planning`. When your edits reach the default branch they merge into `planning` field by field (PRODUCT.MD, BUGS.MD) and item by item (ABOUT.MD lists); rewriting a row from a stale copy would undo the other side's change. Run `$S merge-driver install` once in the clone so your own merges combine the same way.
 
 Everything below that says "update PRODUCT.MD" or "set status" means *make that change*, by the route above.
 
