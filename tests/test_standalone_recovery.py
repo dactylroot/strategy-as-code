@@ -228,3 +228,31 @@ def test_overview_shows_a_conflict_and_the_endpoint_resolves_it(client, tmp_path
         assert client.post("/api/program/projects/nope/resolve-sync").status_code == 404
     finally:
         scope.set_registry(None)
+
+
+# ── Initiative writes never land in a local clone of the manifest repository ─
+
+def test_an_initiative_write_to_a_cloned_manifest_is_refused_and_names_the_repository(program_repo, tmp_path, capsys):
+    clone = tmp_path / "program"
+    run_git(None, ["clone", "-q", program_repo, str(clone)])
+    before = (clone / "PROGRAM.MD").read_text()
+    assert main(["--manifest", str(clone / "PROGRAM.MD"), "initiative", "add", "Search Overhaul", "--major"]) != 0
+    err = capsys.readouterr().err
+    assert "is a file in a git clone" in err and f"--manifest {program_repo}" in err
+    assert (clone / "PROGRAM.MD").read_text() == before
+
+
+def test_an_initiative_write_through_the_repository_is_a_pushed_commit(program_repo, capsys):
+    assert main(["--manifest", program_repo, "initiative", "add", "Search Overhaul", "--major"]) == 0
+    bare = program_repo.removeprefix("file://")
+    assert "### Search Overhaul (Major, Draft)" in run_git(None, ["--git-dir", bare, "show", "main:PROGRAM.MD"])
+    assert run_git(None, ["--git-dir", bare, "log", "-1", "--format=%an|%s", "main"]) == \
+        "Grace Hopper|initiative added: Search Overhaul"
+
+
+def test_an_untracked_manifest_file_is_still_written_in_place(program_repo, tmp_path, capsys):
+    loose = tmp_path / "loose" / "PROGRAM.MD"
+    loose.parent.mkdir()
+    loose.write_text(run_git(None, ["--git-dir", program_repo.removeprefix("file://"), "show", "main:PROGRAM.MD"]) + "\n")
+    assert main(["--manifest", str(loose), "initiative", "add", "Search Overhaul"]) == 0
+    assert "### Search Overhaul (Minor, Draft)" in loose.read_text()

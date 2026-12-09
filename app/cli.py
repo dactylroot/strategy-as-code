@@ -424,6 +424,26 @@ def _program_registry(args: argparse.Namespace) -> Registry:
     return reg
 
 
+def _refuse_tracked_file(reg: Registry) -> None:
+    """A manifest given as a file is written in place, with no commit and no push. When git tracks that
+    file it is a clone of the manifest repository, and an in-place write would never reach anyone else:
+    refuse, and name the repository to pass instead, so the change is a commit by the actor."""
+    if reg.manifest_project is not None or reg.manifest_path is None:
+        return
+    path = Path(reg.manifest_path).resolve()
+    tracked = subprocess.run(["git", "ls-files", "--error-unmatch", path.name], cwd=path.parent,
+                             capture_output=True, text=True)
+    if tracked.returncode != 0:
+        return
+    remotes = subprocess.run(["git", "remote"], cwd=path.parent, capture_output=True, text=True).stdout.split()
+    remote = "origin" if "origin" in remotes else (remotes[0] if remotes else "")
+    url = subprocess.run(["git", "config", "--get", f"remote.{remote}.url"], cwd=path.parent,
+                         capture_output=True, text=True).stdout.strip() if remote else ""
+    where = f"--manifest {url}" if url else "--manifest <the URL of the repository holding it>"
+    raise CliError(f"{path} is a file in a git clone; writing it here would not reach the program. "
+                   f"Pass {where} to commit and push the change to the manifest repository")
+
+
 def _parse_asks(values: list[str]) -> list[tuple[str, str]]:
     out = []
     for v in values:
@@ -505,6 +525,7 @@ def _run_initiative(args: argparse.Namespace) -> str:
         if any(r["error"] for r in results):
             raise CliError("not every ask was sent:\n" + "\n".join(lines))
         return f"{args.name}:\n" + "\n".join(lines)
+    _refuse_tracked_file(reg)
     if args.action == "remove":
         written = edit_manifest(reg, lambda t: _manifest.transform_remove_initiative(t, args.name),
                                 msg or f"initiative removed: {args.name}", actor)
